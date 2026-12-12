@@ -1,6 +1,6 @@
 <?php
 // ------------------------------------------------------------
-// regioes.php — versão sem colunas geradas
+// regioes.php — versão sem colunas geradas (exibe somente após filtro)
 // ------------------------------------------------------------
 require_once __DIR__ . '/conn_eleicoes.php';
 require_once __DIR__ . '/auth.php';
@@ -102,40 +102,45 @@ function centroide(array $pontos): array {
 // ============================================================
 // FILTRO
 // ============================================================
-$candidato  = $_GET['candidato'] ?? '';
-$temFiltro  = ($candidato !== '');
+$candidato = trim((string)($_GET['candidato'] ?? ''));
+$temFiltro = ($candidato !== '');
+
+// Inicializa variáveis de resultado vazias
+$totalBanco     = 0;
+$totalGeral     = 0;
+$regioes        = [];
+$munsPorRegiao  = [];
+$semRegiao      = [];
+$totalSemRegiao = 0;
+$dadosMapa      = [];
+$totalPontos    = 0;
+$regioesComPts  = 0;
 
 // ============================================================
-// 1) MAPA MUNICÍPIO NORMALIZADO → REGIÃO
-//    Carrega a tabela pequena em PHP. Zero JOIN no SQL.
+// PROCESSA DADOS SOMENTE QUANDO O FILTRO FOR ACIONADO
 // ============================================================
-$mapaRegiaoPorNorm   = [];
-$regioesPorId        = [];
-
-$stmt = $pdo->query("
-    SELECT mr.nomeMunicipio, mr.regiao_id,
-           COALESCE(r.nome, 'Sem região') AS regiao
-      FROM municipio_regiao mr
-      LEFT JOIN regioes r ON r.id = mr.regiao_id
-");
-foreach ($stmt->fetchAll() as $row) {
-    $chave = normalizarMun($row['nomeMunicipio']);
-    $mapaRegiaoPorNorm[$chave] = $row['regiao'];
-    $regioesPorId[(int)$row['regiao_id']] = $row['regiao'];
-}
-
-// ============================================================
-// 2) KPIs — queries mínimas
-// ============================================================
-$totalRegioes = (int)$pdo->query(
-    "SELECT COUNT(DISTINCT regiao_id) FROM municipio_regiao"
-)->fetchColumn();
-
-$totalBanco = (int)$pdo->query(
-    "SELECT COALESCE(SUM(qtdVotos),0) FROM votos"
-)->fetchColumn();
-
 if ($temFiltro) {
+    // 1) MAPA MUNICÍPIO NORMALIZADO → REGIÃO
+    $mapaRegiaoPorNorm = [];
+    $regioesPorId      = [];
+
+    $stmt = $pdo->query("
+        SELECT mr.nomeMunicipio, mr.regiao_id,
+               COALESCE(r.nome, 'Sem região') AS regiao
+          FROM municipio_regiao mr
+          LEFT JOIN regioes r ON r.id = mr.regiao_id
+    ");
+    foreach ($stmt->fetchAll() as $row) {
+        $chave = normalizarMun($row['nomeMunicipio']);
+        $mapaRegiaoPorNorm[$chave] = $row['regiao'];
+        $regioesPorId[(int)$row['regiao_id']] = $row['regiao'];
+    }
+
+    // 2) KPIs
+    $totalBanco = (int)$pdo->query(
+        "SELECT COALESCE(SUM(qtdVotos),0) FROM votos"
+    )->fetchColumn();
+
     $stmt = $pdo->prepare("
         SELECT COALESCE(SUM(qtdVotos),0)
           FROM votos
@@ -143,169 +148,146 @@ if ($temFiltro) {
     ");
     $stmt->execute([':c' => $candidato]);
     $totalGeral = (int)$stmt->fetchColumn();
-} else {
-    $totalGeral = $totalBanco;
-}
 
-// ============================================================
-// 3) AGREGAÇÃO — só em `votos`, sem JOIN
-// ============================================================
-$where  = $temFiltro ? "WHERE nomeCandidatoResp = ?" : "";
-$params = $temFiltro ? [$candidato] : [];
+    // 3) AGREGAÇÃO — só em `votos`, sem JOIN
+    $stmt = $pdo->prepare("
+        SELECT nomeMunicipio, SUM(qtdVotos) AS total
+          FROM votos
+         WHERE nomeCandidatoResp = ?
+         GROUP BY nomeMunicipio
+         ORDER BY total DESC
+    ");
+    $stmt->execute([$candidato]);
+    $linhasMun = $stmt->fetchAll();
 
-$stmt = $pdo->prepare("
-    SELECT nomeMunicipio, SUM(qtdVotos) AS total
-      FROM votos
-      $where
-      GROUP BY nomeMunicipio
-      ORDER BY total DESC
-");
-$stmt->execute($params);
-$linhasMun = $stmt->fetchAll();
+    // Agrega em PHP por região
+    $porRegiaoId = [];
 
-// Agrega em PHP por região
-$porRegiaoId   = [];
-$munsPorRegiao = [];
+    foreach ($linhasMun as $row) {
+        $regiaoNome = $mapaRegiaoPorNorm[normalizarMun($row['nomeMunicipio'])]
+                      ?? 'Sem região';
 
-foreach ($linhasMun as $row) {
-    $regiaoNome = $mapaRegiaoPorNorm[normalizarMun($row['nomeMunicipio'])]
-                  ?? 'Sem região';
+        if (!isset($porRegiaoId[$regiaoNome])) {
+            $porRegiaoId[$regiaoNome] = [
+                'regiao'         => $regiaoNome,
+                'total'          => 0,
+                'qtd_municipios' => 0,
+                'id'             => null,
+            ];
+            $munsPorRegiao[$regiaoNome] = [];
+        }
 
-    if (!isset($porRegiaoId[$regiaoNome])) {
-        $porRegiaoId[$regiaoNome] = [
-            'regiao'         => $regiaoNome,
-            'total'          => 0,
-            'qtd_municipios' => 0,
-            'id'             => null,
+        $tot = (int)$row['total'];
+        $porRegiaoId[$regiaoNome]['total']          += $tot;
+        $porRegiaoId[$regiaoNome]['qtd_municipios'] += 1;
+
+        $munsPorRegiao[$regiaoNome][] = [
+            'nomeMunicipio' => $row['nomeMunicipio'],
+            'total'         => $tot,
         ];
-        $munsPorRegiao[$regiaoNome] = [];
     }
 
-    $tot = (int)$row['total'];
-    $porRegiaoId[$regiaoNome]['total']          += $tot;
-    $porRegiaoId[$regiaoNome]['qtd_municipios'] += 1;
+    $regioes = array_values($porRegiaoId);
+    usort($regioes, fn($a, $b) => $b['total'] <=> $a['total']);
 
-    $munsPorRegiao[$regiaoNome][] = [
-        'nomeMunicipio' => $row['nomeMunicipio'],
-        'total'         => $tot,
-    ];
-}
-
-$regioes = array_values($porRegiaoId);
-usort($regioes, fn($a, $b) => $b['total'] <=> $a['total']);
-
-// Associa id da região (para o mapa)
-if ($regioes) {
-    $nomesReg = array_column($regioes, 'regiao');
-    $idsPorNome = [];
-    foreach ($regioesPorId as $rid => $rnome) {
-        $idsPorNome[$rnome] = $rid;
-    }
-    foreach ($regioes as &$r) {
-        $r['id'] = $idsPorNome[$r['regiao']] ?? null;
-    }
-    unset($r);
-}
-
-// ============================================================
-// 4) MUNICÍPIOS SEM REGIÃO
-// ============================================================
-$semRegiao      = [];
-$totalSemRegiao = 0;
-
-foreach ($linhasMun as $row) {
-    $chave = normalizarMun($row['nomeMunicipio']);
-    if (!isset($mapaRegiaoPorNorm[$chave])) {
-        $semRegiao[]    = $row['nomeMunicipio'];
-        $totalSemRegiao += (int)$row['total'];
-    }
-}
-
-// ============================================================
-// 5) MAPA — só quando filtro ativo, com cache de hull
-// ============================================================
-$dadosMapa      = [];
-$totalPontos    = 0;
-$regioesComPts  = 0;
-
-if ($temFiltro && $regioes) {
-
-    $cacheValido = lerCacheHull($CACHE_HULL_FILE, $CACHE_HULL_TTL);
-
-    if ($cacheValido !== null) {
-        foreach ($regioes as $r) {
-            if (!isset($cacheValido[$r['regiao']])) continue;
-            $c = $cacheValido[$r['regiao']];
-            $dadosMapa[] = [
-                'id'         => $r['id'],
-                'nome'       => $r['regiao'],
-                'codigo'     => '',
-                'total'      => (int)$r['total'],
-                'municipios' => (int)$r['qtd_municipios'],
-                'hull'       => $c['hull'],
-                'centro'     => $c['centro'],
-                'nPontos'    => $c['nPontos'],
-            ];
-            $totalPontos   += $c['nPontos'];
-            $regioesComPts++;
+    // Associa id da região (para o mapa)
+    if ($regioes) {
+        $idsPorNome = [];
+        foreach ($regioesPorId as $rid => $rnome) {
+            $idsPorNome[$rnome] = $rid;
         }
-    } else {
-        // Carrega TODAS as seções com coordenada + município
-        $sqlPontos = "
-            SELECT nomeMunicipio, latitude, longitude
-              FROM secoes_enderecos
-             WHERE latitude  IS NOT NULL
-               AND longitude IS NOT NULL
-               AND NOT (latitude = 0 AND longitude = 0)
-        ";
-
-        $pontosPorRegiao = [];
-        foreach ($pdo->query($sqlPontos)->fetchAll() as $row) {
-            $chave = normalizarMun($row['nomeMunicipio']);
-            $reg   = $mapaRegiaoPorNorm[$chave] ?? null;
-            if ($reg === null) continue;
-
-            $pontosPorRegiao[$reg][] = [
-                'lat' => (float)$row['latitude'],
-                'lng' => (float)$row['longitude'],
-            ];
-            $totalPontos++;
+        foreach ($regioes as &$r) {
+            $r['id'] = $idsPorNome[$r['regiao']] ?? null;
         }
+        unset($r);
+    }
 
-        // Calcula hull de cada região e grava no cache
-        $cacheNovo = [];
-        foreach ($pontosPorRegiao as $regNome => $pts) {
-            if (count($pts) < 3) continue;
-            $hull = convexHull($pts);
-            $cent = centroide($hull);
-            $cacheNovo[$regNome] = [
-                'hull'    => array_map(fn($p) => [round($p['lat'], 6), round($p['lng'], 6)], $hull),
-                'centro'  => [round($cent['lat'], 6), round($cent['lng'], 6)],
-                'nPontos' => count($pts),
-            ];
+    // 4) MUNICÍPIOS SEM REGIÃO
+    foreach ($linhasMun as $row) {
+        $chave = normalizarMun($row['nomeMunicipio']);
+        if (!isset($mapaRegiaoPorNorm[$chave])) {
+            $semRegiao[]    = $row['nomeMunicipio'];
+            $totalSemRegiao += (int)$row['total'];
         }
-        gravarCacheHull($CACHE_HULL_FILE, $cacheNovo);
+    }
 
-        foreach ($regioes as $r) {
-            if (!isset($cacheNovo[$r['regiao']])) continue;
-            $c = $cacheNovo[$r['regiao']];
-            $dadosMapa[] = [
-                'id'         => $r['id'],
-                'nome'       => $r['regiao'],
-                'codigo'     => '',
-                'total'      => (int)$r['total'],
-                'municipios' => (int)$r['qtd_municipios'],
-                'hull'       => $c['hull'],
-                'centro'     => $c['centro'],
-                'nPontos'    => $c['nPontos'],
-            ];
-            $regioesComPts++;
+    // 5) MAPA — com cache de hull
+    if ($regioes) {
+        $cacheValido = lerCacheHull($CACHE_HULL_FILE, $CACHE_HULL_TTL);
+
+        if ($cacheValido !== null) {
+            foreach ($regioes as $r) {
+                if (!isset($cacheValido[$r['regiao']])) continue;
+                $c = $cacheValido[$r['regiao']];
+                $dadosMapa[] = [
+                    'id'         => $r['id'],
+                    'nome'       => $r['regiao'],
+                    'codigo'     => '',
+                    'total'      => (int)$r['total'],
+                    'municipios' => (int)$r['qtd_municipios'],
+                    'hull'       => $c['hull'],
+                    'centro'     => $c['centro'],
+                    'nPontos'    => $c['nPontos'],
+                ];
+                $totalPontos   += $c['nPontos'];
+                $regioesComPts++;
+            }
+        } else {
+            $sqlPontos = "
+                SELECT nomeMunicipio, latitude, longitude
+                  FROM secoes_enderecos
+                 WHERE latitude  IS NOT NULL
+                   AND longitude IS NOT NULL
+                   AND NOT (latitude = 0 AND longitude = 0)
+            ";
+
+            $pontosPorRegiao = [];
+            foreach ($pdo->query($sqlPontos)->fetchAll() as $row) {
+                $chave = normalizarMun($row['nomeMunicipio']);
+                $reg   = $mapaRegiaoPorNorm[$chave] ?? null;
+                if ($reg === null) continue;
+
+                $pontosPorRegiao[$reg][] = [
+                    'lat' => (float)$row['latitude'],
+                    'lng' => (float)$row['longitude'],
+                ];
+                $totalPontos++;
+            }
+
+            $cacheNovo = [];
+            foreach ($pontosPorRegiao as $regNome => $pts) {
+                if (count($pts) < 3) continue;
+                $hull = convexHull($pts);
+                $cent = centroide($hull);
+                $cacheNovo[$regNome] = [
+                    'hull'    => array_map(fn($p) => [round($p['lat'], 6), round($p['lng'], 6)], $hull),
+                    'centro'  => [round($cent['lat'], 6), round($cent['lng'], 6)],
+                    'nPontos' => count($pts),
+                ];
+            }
+            gravarCacheHull($CACHE_HULL_FILE, $cacheNovo);
+
+            foreach ($regioes as $r) {
+                if (!isset($cacheNovo[$r['regiao']])) continue;
+                $c = $cacheNovo[$r['regiao']];
+                $dadosMapa[] = [
+                    'id'         => $r['id'],
+                    'nome'       => $r['regiao'],
+                    'codigo'     => '',
+                    'total'      => (int)$r['total'],
+                    'municipios' => (int)$r['qtd_municipios'],
+                    'hull'       => $c['hull'],
+                    'centro'     => $c['centro'],
+                    'nPontos'    => $c['nPontos'],
+                ];
+                $regioesComPts++;
+            }
         }
     }
 }
 
 // ============================================================
-// 6) LISTA DE CANDIDATOS
+// 6) LISTA DE CANDIDATOS (sempre carregada para o filtro)
 // ============================================================
 $listaCandidatos = $pdo->query(
     "SELECT DISTINCT nomeCandidatoResp FROM votos ORDER BY nomeCandidatoResp"
@@ -315,8 +297,9 @@ $listaCandidatos = $pdo->query(
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Votos por Região — <?= htmlspecialchars($candidato ?: 'Todos os candidatos') ?></title>
+<title>Votos por Região<?= $temFiltro ? ' — ' . htmlspecialchars($candidato) : '' ?></title>
 
+<?php if ($temFiltro): ?>
 <link rel="stylesheet"
       href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
@@ -326,6 +309,8 @@ $listaCandidatos = $pdo->query(
         crossorigin=""></script>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<?php endif; ?>
+
 <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
 
 <style>
@@ -386,17 +371,13 @@ $listaCandidatos = $pdo->query(
 
     .msg-sem-filtro {
         background:#fff; border-left:5px solid #0069d9;
-        padding:28px 32px; border-radius:8px;
+        padding:36px 32px; border-radius:8px;
         box-shadow:0 1px 3px rgba(0,0,0,.08);
         text-align:center; margin-bottom: 24px;
     }
     .msg-sem-filtro .icone { font-size:48px; line-height:1; margin-bottom:12px; }
     .msg-sem-filtro h2 { margin:0 0 8px; font-size:18px; color:#0069d9; }
     .msg-sem-filtro p { margin:0; font-size:14px; color:#666; line-height:1.5; }
-    .msg-sem-filtro .dica {
-        margin-top:14px; font-size:13px; background:#e7f3ff; color:#004085;
-        padding:8px 12px; border-radius:6px; display:inline-block;
-    }
 
     table { border-collapse: collapse; width:100%; background:#fff; margin-bottom:15px; }
     th, td { border:1px solid #ddd; padding:8px 10px; text-align:left; }
@@ -479,7 +460,7 @@ $listaCandidatos = $pdo->query(
 </head>
 <body>
 
-<a href="index.php" class="link-voltar">&larr; Voltar ao menu</a>
+<a href="index_card.php" class="link-voltar">&larr; Voltar ao menu</a>
 
 <h1>Votos por Região</h1>
 
@@ -487,7 +468,7 @@ $listaCandidatos = $pdo->query(
     <label for="candidato">Candidato:</label>
 
     <div class="campo-select">
-        <select name="candidato" id="candidato">
+        <select name="candidato" id="candidato" required>
             <option value="">— Selecione um candidato —</option>
             <?php foreach ($listaCandidatos as $c): ?>
                 <option value="<?= htmlspecialchars($c) ?>"
@@ -499,52 +480,61 @@ $listaCandidatos = $pdo->query(
     </div>
 
     <button type="submit" class="btn-consultar">🔎 Consultar</button>
-    <a href="regioes.php" class="btn-limpar-form">✖ Limpar</a>
+    <?php if ($temFiltro): ?>
+        <a href="regioes.php" class="btn-limpar-form">✖ Limpar</a>
+    <?php endif; ?>
 </form>
 
-<div class="kpis">
-    <div class="kpi">
-        <div class="rotulo"><?= $temFiltro ? 'Votos do candidato' : 'Total geral (todos)' ?></div>
-        <div class="valor"><?= number_format($totalGeral, 0, ',', '.') ?></div>
-        <?php if ($temFiltro): ?>
+<?php if (!$temFiltro): ?>
+
+    <div class="msg-sem-filtro">
+        <div class="icone">🔎</div>
+        <h2>Selecione um candidato para consultar os votos por região</h2>
+        <p>Escolha um candidato no filtro acima e clique em <strong>Consultar</strong> para exibir os indicadores, o mapa, os gráficos e o detalhamento por município.</p>
+    </div>
+
+<?php else: ?>
+
+    <div class="kpis">
+        <div class="kpi">
+            <div class="rotulo">Votos do candidato</div>
+            <div class="valor"><?= number_format($totalGeral, 0, ',', '.') ?></div>
             <div class="sub">
                 <?= number_format($totalBanco > 0 ? ($totalGeral / $totalBanco) * 100 : 0, 2, ',', '.') ?>%
                 do total do banco
             </div>
+        </div>
+        <div class="kpi verde">
+            <div class="rotulo">Regiões com dados</div>
+            <div class="valor"><?= number_format(count($regioes), 0, ',', '.') ?></div>
+        </div>
+        <?php if ($totalSemRegiao > 0): ?>
+        <div class="kpi laranja">
+            <div class="rotulo">Sem região</div>
+            <div class="valor"><?= number_format($totalSemRegiao, 0, ',', '.') ?></div>
+        </div>
         <?php endif; ?>
+        <div class="kpi cinza">
+            <div class="rotulo">Total no banco (todos)</div>
+            <div class="valor"><?= number_format($totalBanco, 0, ',', '.') ?></div>
+        </div>
     </div>
-    <div class="kpi verde">
-        <div class="rotulo">Regiões com dados</div>
-        <div class="valor"><?= number_format(count($regioes), 0, ',', '.') ?></div>
-    </div>
-    <?php if ($totalSemRegiao > 0): ?>
-    <div class="kpi laranja">
-        <div class="rotulo">Sem região</div>
-        <div class="valor"><?= number_format($totalSemRegiao, 0, ',', '.') ?></div>
-    </div>
+
+    <?php if ($semRegiao): ?>
+        <div class="alerta">
+            <strong>Atenção:</strong> os municípios abaixo estão em <code>votos</code>
+            mas não estão em <code>municipio_regiao</code>:
+            <ul>
+                <?php foreach (array_slice($semRegiao, 0, 30) as $m): ?>
+                    <li><?= htmlspecialchars($m) ?></li>
+                <?php endforeach; ?>
+                <?php if (count($semRegiao) > 30): ?>
+                    <li><em>... e mais <?= count($semRegiao) - 30 ?> município(s)</em></li>
+                <?php endif; ?>
+            </ul>
+        </div>
     <?php endif; ?>
-    <div class="kpi cinza">
-        <div class="rotulo">Total no banco (todos)</div>
-        <div class="valor"><?= number_format($totalBanco, 0, ',', '.') ?></div>
-    </div>
-</div>
 
-<?php if ($semRegiao): ?>
-    <div class="alerta">
-        <strong>Atenção:</strong> os municípios abaixo estão em <code>votos</code>
-        mas não estão em <code>municipio_regiao</code>:
-        <ul>
-            <?php foreach (array_slice($semRegiao, 0, 30) as $m): ?>
-                <li><?= htmlspecialchars($m) ?></li>
-            <?php endforeach; ?>
-            <?php if (count($semRegiao) > 30): ?>
-                <li><em>... e mais <?= count($semRegiao) - 30 ?> município(s)</em></li>
-            <?php endif; ?>
-        </ul>
-    </div>
-<?php endif; ?>
-
-<?php if ($temFiltro): ?>
     <div class="debug-info">
         🔍 <b>Diagnóstico:</b>
         candidato = <b><?= htmlspecialchars($candidato) ?></b> ·
@@ -553,352 +543,339 @@ $listaCandidatos = $pdo->query(
         regiões com polígono (≥ 3 pontos) = <b><?= $regioesComPts ?></b> ·
         dados enviados ao JS = <b><?= count($dadosMapa) ?> região(ões)</b>
     </div>
-<?php endif; ?>
 
-<h2>Mapa das regiões</h2>
+    <h2>Mapa das regiões</h2>
 
-<?php if (!$temFiltro): ?>
+    <?php if (!$dadosMapa): ?>
 
-    <div class="msg-sem-filtro">
-        <div class="icone">🗺️</div>
-        <h2>Selecione um candidato para visualizar o mapa</h2>
-        <p>Escolha um candidato no filtro acima e clique em <strong>Consultar</strong>.</p>
-        <div class="dica">
-            💡 Enquanto nenhum candidato estiver selecionado, apenas os totais
-            gerais são exibidos.
+        <div class="alerta erro">
+            <strong>Mapa indisponível.</strong>
+            Nenhuma região tem coordenadas suficientes (≥ 3 pontos em
+            <code>secoes_enderecos</code>) para desenhar um polígono.
+            <br><br>
+            <b>Diagnóstico:</b> <?= number_format($totalPontos, 0, ',', '.') ?>
+            seções com coordenada encontradas, mas
+            <?= $regioesComPts ?> região(ões) com ≥ 3 pontos.
         </div>
-    </div>
 
-<?php elseif (!$dadosMapa): ?>
+    <?php else: ?>
 
-    <div class="alerta erro">
-        <strong>Mapa indisponível.</strong>
-        Nenhuma região tem coordenadas suficientes (≥ 3 pontos em
-        <code>secoes_enderecos</code>) para desenhar um polígono.
-        <br><br>
-        <b>Diagnóstico:</b> <?= number_format($totalPontos, 0, ',', '.') ?>
-        seções com coordenada encontradas, mas
-        <?= $regioesComPts ?> região(ões) com ≥ 3 pontos.
-    </div>
+        <div class="mapa-info">
+            Cada polígono é o <strong>fecho convexo</strong> das seções eleitorais
+            da região, mostrando os votos de <b><?= htmlspecialchars($candidato) ?></b>.
+        </div>
 
-<?php else: ?>
+        <div class="legenda-mapa" id="legenda-mapa"></div>
+        <div id="mapa"></div>
 
-    <div class="mapa-info">
-        Cada polígono é o <strong>fecho convexo</strong> das seções eleitorais
-        da região, mostrando os votos de <b><?= htmlspecialchars($candidato) ?></b>.
-    </div>
+        <script>
+            const REGIOES = <?= json_encode($dadosMapa, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+        </script>
 
-    <div class="legenda-mapa" id="legenda-mapa"></div>
-    <div id="mapa"></div>
+        <script>
+            (function () {
+                'use strict';
 
-    <script>
-        const REGIOES = <?= json_encode($dadosMapa, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
-    </script>
+                const CORES = [
+                    '#e6194B', '#3cb44b', '#4363d8', '#f58231', '#911eb4',
+                    '#42d4f4', '#f032e6', '#bfef45', '#fabed4', '#469990',
+                    '#dcbeff', '#9A6324', '#800000', '#aaffc3', '#808000',
+                    '#ffd8b1', '#000075', '#00aaff', '#a9a9a9', '#ff7f00',
+                ];
 
-    <script>
-        (function () {
-            'use strict';
+                function formatNum(n) { return Number(n).toLocaleString('pt-BR'); }
+                function escapeHtml(s) {
+                    return String(s).replace(/[&<>"']/g, c => ({
+                        '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+                    })[c]);
+                }
 
-            const CORES = [
-                '#e6194B', '#3cb44b', '#4363d8', '#f58231', '#911eb4',
-                '#42d4f4', '#f032e6', '#bfef45', '#fabed4', '#469990',
-                '#dcbeff', '#9A6324', '#800000', '#aaffc3', '#808000',
-                '#ffd8b1', '#000075', '#00aaff', '#a9a9a9', '#ff7f00',
-            ];
+                if (typeof L === 'undefined' || !REGIOES || !REGIOES.length) return;
 
-            function formatNum(n) { return Number(n).toLocaleString('pt-BR'); }
-            function escapeHtml(s) {
-                return String(s).replace(/[&<>"']/g, c => ({
-                    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
-                })[c]);
-            }
+                const mapa = L.map('mapa', { scrollWheelZoom: true })
+                               .setView([-8.0, -38.0], 7);
 
-            if (typeof L === 'undefined' || !REGIOES || !REGIOES.length) return;
-
-            const mapa = L.map('mapa', { scrollWheelZoom: true })
-                           .setView([-8.0, -38.0], 7);
-
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                maxZoom: 19,
-                attribution: '&copy; OpenStreetMap'
-            }).addTo(mapa);
-
-            const bounds = L.latLngBounds([]);
-            const legenda = document.getElementById('legenda-mapa');
-
-            REGIOES.forEach((reg, idx) => {
-                const cor = CORES[idx % CORES.length];
-                const latlngs = reg.hull;
-                if (!latlngs || latlngs.length < 3) return;
-
-                const poligono = L.polygon(latlngs, {
-                    color: cor, weight: 2, opacity: 0.9,
-                    fillColor: cor, fillOpacity: 0.30,
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    maxZoom: 19,
+                    attribution: '&copy; OpenStreetMap'
                 }).addTo(mapa);
 
-                poligono.bindPopup(`
-                    <div style="min-width:200px;">
-                        <div style="font-weight:bold;color:${cor};font-size:14px;">
-                            ${escapeHtml(reg.nome)}
-                        </div>
-                        <hr style="border:none;border-top:1px solid #eee;margin:6px 0;">
-                        <div><b>${formatNum(reg.total)}</b> votos</div>
-                        <div style="font-size:12px;color:#555;">
-                            ${formatNum(reg.municipios)} município(s)
-                        </div>
-                    </div>
-                `);
-                poligono.bindTooltip(
-                    reg.nome + ' — ' + formatNum(reg.total) + ' votos',
-                    { sticky: true }
-                );
+                const bounds = L.latLngBounds([]);
+                const legenda = document.getElementById('legenda-mapa');
 
-                const labelIcon = L.divIcon({
-                    className: 'regiao-label',
-                    html: `<div class="caixa" style="border-color:${cor};">
-                              ${escapeHtml(reg.nome)}
-                              <span class="votos">${formatNum(reg.total)} votos</span>
-                           </div>`,
-                    iconSize: [140, 40],
-                    iconAnchor: [70, 20],
+                REGIOES.forEach((reg, idx) => {
+                    const cor = CORES[idx % CORES.length];
+                    const latlngs = reg.hull;
+                    if (!latlngs || latlngs.length < 3) return;
+
+                    const poligono = L.polygon(latlngs, {
+                        color: cor, weight: 2, opacity: 0.9,
+                        fillColor: cor, fillOpacity: 0.30,
+                    }).addTo(mapa);
+
+                    poligono.bindPopup(`
+                        <div style="min-width:200px;">
+                            <div style="font-weight:bold;color:${cor};font-size:14px;">
+                                ${escapeHtml(reg.nome)}
+                            </div>
+                            <hr style="border:none;border-top:1px solid #eee;margin:6px 0;">
+                            <div><b>${formatNum(reg.total)}</b> votos</div>
+                            <div style="font-size:12px;color:#555;">
+                                ${formatNum(reg.municipios)} município(s)
+                            </div>
+                        </div>
+                    `);
+                    poligono.bindTooltip(
+                        reg.nome + ' — ' + formatNum(reg.total) + ' votos',
+                        { sticky: true }
+                    );
+
+                    const labelIcon = L.divIcon({
+                        className: 'regiao-label',
+                        html: `<div class="caixa" style="border-color:${cor};">
+                                  ${escapeHtml(reg.nome)}
+                                  <span class="votos">${formatNum(reg.total)} votos</span>
+                               </div>`,
+                        iconSize: [140, 40],
+                        iconAnchor: [70, 20],
+                    });
+                    L.marker(reg.centro, {
+                        icon: labelIcon, interactive: false, keyboard: false,
+                    }).addTo(mapa);
+
+                    reg.hull.forEach(p => bounds.extend(p));
+
+                    const item = document.createElement('span');
+                    item.className = 'item';
+                    item.innerHTML = `<span class="cor" style="background:${cor};"></span>
+                                      ${escapeHtml(reg.nome)} — ${formatNum(reg.total)}`;
+                    legenda.appendChild(item);
                 });
-                L.marker(reg.centro, {
-                    icon: labelIcon, interactive: false, keyboard: false,
-                }).addTo(mapa);
 
-                reg.hull.forEach(p => bounds.extend(p));
+                if (bounds.isValid()) {
+                    mapa.fitBounds(bounds, { padding: [30, 30] });
+                }
+                setTimeout(() => mapa.invalidateSize(), 200);
+            })();
+        </script>
+    <?php endif; ?>
 
-                const item = document.createElement('span');
-                item.className = 'item';
-                item.innerHTML = `<span class="cor" style="background:${cor};"></span>
-                                  ${escapeHtml(reg.nome)} — ${formatNum(reg.total)}`;
-                legenda.appendChild(item);
-            });
+    <h2>Distribuição dos votos por região</h2>
 
-            if (bounds.isValid()) {
-                mapa.fitBounds(bounds, { padding: [30, 30] });
-            }
-            setTimeout(() => mapa.invalidateSize(), 200);
-        })();
-    </script>
-<?php endif; ?>
-
-<h2>Distribuição dos votos por região</h2>
-
-<?php if (!$regioes): ?>
-    <div class="alerta">
-        Nenhuma região com votos<?= $temFiltro ? ' para este candidato' : '' ?>.
-    </div>
-<?php else: ?>
-    <div class="grafico-wrap">
-        <div class="grafico-grid">
-            <div>
-                <div class="grafico-titulo">
-                    <?= $temFiltro
-                        ? 'Votos de ' . htmlspecialchars($candidato) . ' por região (%)'
-                        : 'Votos por região (%)' ?>
+    <?php if (!$regioes): ?>
+        <div class="alerta">
+            Nenhuma região com votos para este candidato.
+        </div>
+    <?php else: ?>
+        <div class="grafico-wrap">
+            <div class="grafico-grid">
+                <div>
+                    <div class="grafico-titulo">
+                        Votos de <?= htmlspecialchars($candidato) ?> por região (%)
+                    </div>
+                    <div class="grafico-box">
+                        <canvas id="grafico-pizza"></canvas>
+                    </div>
                 </div>
-                <div class="grafico-box">
-                    <canvas id="grafico-pizza"></canvas>
-                </div>
-            </div>
-            <div class="grafico-tabela">
-                <div class="grafico-titulo">Detalhamento</div>
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Região</th>
-                            <th class="num">Votos</th>
-                            <th class="num">%</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($regioes as $r):
-                            $pct = $totalGeral > 0 ? ($r['total'] / $totalGeral) * 100 : 0;
-                        ?>
+                <div class="grafico-tabela">
+                    <div class="grafico-titulo">Detalhamento</div>
+                    <table>
+                        <thead>
                             <tr>
-                                <td><?= htmlspecialchars($r['regiao']) ?></td>
-                                <td class="num"><?= number_format((int)$r['total'], 0, ',', '.') ?></td>
-                                <td class="num"><?= number_format($pct, 2, ',', '.') ?>%</td>
+                                <th>Região</th>
+                                <th class="num">Votos</th>
+                                <th class="num">%</th>
                             </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                    <tfoot>
-                        <tr>
-                            <td>Total</td>
-                            <td class="num"><?= number_format($totalGeral, 0, ',', '.') ?></td>
-                            <td class="num">100,00%</td>
-                        </tr>
-                    </tfoot>
-                </table>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($regioes as $r):
+                                $pct = $totalGeral > 0 ? ($r['total'] / $totalGeral) * 100 : 0;
+                            ?>
+                                <tr>
+                                    <td><?= htmlspecialchars($r['regiao']) ?></td>
+                                    <td class="num"><?= number_format((int)$r['total'], 0, ',', '.') ?></td>
+                                    <td class="num"><?= number_format($pct, 2, ',', '.') ?>%</td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                        <tfoot>
+                            <tr>
+                                <td>Total</td>
+                                <td class="num"><?= number_format($totalGeral, 0, ',', '.') ?></td>
+                                <td class="num">100,00%</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
             </div>
         </div>
-    </div>
 
-    <script>
-        const DADOS_PIZZA = <?= json_encode(array_map(function ($r) {
-            return ['nome' => $r['regiao'], 'total' => (int)$r['total']];
-        }, $regioes), JSON_UNESCAPED_UNICODE) ?>;
+        <script>
+            const DADOS_PIZZA = <?= json_encode(array_map(function ($r) {
+                return ['nome' => $r['regiao'], 'total' => (int)$r['total']];
+            }, $regioes), JSON_UNESCAPED_UNICODE) ?>;
 
-        (function () {
-            const CORES = [
-                '#e6194B', '#3cb44b', '#4363d8', '#f58231', '#911eb4',
-                '#42d4f4', '#f032e6', '#bfef45', '#fabed4', '#469990',
-                '#dcbeff', '#9A6324', '#800000', '#aaffc3', '#808000',
-                '#ffd8b1', '#000075', '#00aaff', '#a9a9a9', '#ff7f00',
-            ];
+            (function () {
+                const CORES = [
+                    '#e6194B', '#3cb44b', '#4363d8', '#f58231', '#911eb4',
+                    '#42d4f4', '#f032e6', '#bfef45', '#fabed4', '#469990',
+                    '#dcbeff', '#9A6324', '#800000', '#aaffc3', '#808000',
+                    '#ffd8b1', '#000075', '#00aaff', '#a9a9a9', '#ff7f00',
+                ];
 
-            if (typeof Chart === 'undefined' || !DADOS_PIZZA.length) return;
+                if (typeof Chart === 'undefined' || !DADOS_PIZZA.length) return;
 
-            const ctx = document.getElementById('grafico-pizza').getContext('2d');
-            const labels = DADOS_PIZZA.map(d => d.nome);
-            const valores = DADOS_PIZZA.map(d => d.total);
-            const cores = DADOS_PIZZA.map((_, i) => CORES[i % CORES.length]);
-            const total = valores.reduce((a, b) => a + b, 0);
+                const ctx = document.getElementById('grafico-pizza').getContext('2d');
+                const labels = DADOS_PIZZA.map(d => d.nome);
+                const valores = DADOS_PIZZA.map(d => d.total);
+                const cores = DADOS_PIZZA.map((_, i) => CORES[i % CORES.length]);
+                const total = valores.reduce((a, b) => a + b, 0);
 
-            function formatNum(n) { return Number(n).toLocaleString('pt-BR'); }
+                function formatNum(n) { return Number(n).toLocaleString('pt-BR'); }
 
-            new Chart(ctx, {
-                type: 'pie',
-                data: {
-                    labels: labels,
-                    datasets: [{
-                        data: valores,
-                        backgroundColor: cores,
-                        borderColor: '#fff',
-                        borderWidth: 2,
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        legend: {
-                            position: 'bottom',
-                            labels: {
-                                boxWidth: 14, boxHeight: 14, padding: 10,
-                                font: { size: 12 },
-                                generateLabels: function (chart) {
-                                    const ds = chart.data.datasets[0];
-                                    return chart.data.labels.map((label, i) => {
-                                        const v = ds.data[i];
-                                        const pct = total > 0 ? (v / total) * 100 : 0;
-                                        return {
-                                            text: label + ' (' + pct.toFixed(1) + '%)',
-                                            fillStyle: ds.backgroundColor[i],
-                                            strokeStyle: ds.backgroundColor[i],
-                                            lineWidth: 0,
-                                            hidden: false,
-                                            index: i,
-                                        };
-                                    });
+                new Chart(ctx, {
+                    type: 'pie',
+                    data: {
+                        labels: labels,
+                        datasets: [{
+                            data: valores,
+                            backgroundColor: cores,
+                            borderColor: '#fff',
+                            borderWidth: 2,
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: {
+                                position: 'bottom',
+                                labels: {
+                                    boxWidth: 14, boxHeight: 14, padding: 10,
+                                    font: { size: 12 },
+                                    generateLabels: function (chart) {
+                                        const ds = chart.data.datasets[0];
+                                        return chart.data.labels.map((label, i) => {
+                                            const v = ds.data[i];
+                                            const pct = total > 0 ? (v / total) * 100 : 0;
+                                            return {
+                                                text: label + ' (' + pct.toFixed(1) + '%)',
+                                                fillStyle: ds.backgroundColor[i],
+                                                strokeStyle: ds.backgroundColor[i],
+                                                lineWidth: 0,
+                                                hidden: false,
+                                                index: i,
+                                            };
+                                        });
+                                    }
                                 }
-                            }
-                        },
-                        tooltip: {
-                            callbacks: {
-                                label: function (ctx) {
-                                    const v = ctx.parsed;
-                                    const pct = total > 0 ? (v / total) * 100 : 0;
-                                    return ' ' + ctx.label + ': ' +
-                                           formatNum(v) + ' votos (' +
-                                           pct.toFixed(2) + '%)';
+                            },
+                            tooltip: {
+                                callbacks: {
+                                    label: function (ctx) {
+                                        const v = ctx.parsed;
+                                        const pct = total > 0 ? (v / total) * 100 : 0;
+                                        return ' ' + ctx.label + ': ' +
+                                               formatNum(v) + ' votos (' +
+                                               pct.toFixed(2) + '%)';
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            });
-        })();
-    </script>
-<?php endif; ?>
+                });
+            })();
+        </script>
+    <?php endif; ?>
 
-<h2><?= $temFiltro ? 'Total por região — ' . htmlspecialchars($candidato) : 'Total por região' ?></h2>
+    <h2>Total por região — <?= htmlspecialchars($candidato) ?></h2>
 
-<?php if (!$regioes): ?>
-    <div class="alerta">Nenhum dado encontrado.</div>
-<?php else: ?>
-    <table>
-        <thead>
-            <tr>
-                <th>#</th>
-                <th>Região</th>
-                <th class="num">Municípios</th>
-                <th class="num">Votos</th>
-                <th class="num">% do total</th>
-                <th>Proporção</th>
-            </tr>
-        </thead>
-        <tbody>
-            <?php
-            $pos = 1;
-            $maiorReg = $regioes[0]['total'] ?? 0;
-            foreach ($regioes as $r):
-                $pct     = $totalGeral > 0 ? ($r['total'] / $totalGeral) * 100 : 0;
-                $largura = $maiorReg > 0 ? ($r['total'] / $maiorReg) * 100 : 0;
-            ?>
+    <?php if (!$regioes): ?>
+        <div class="alerta">Nenhum dado encontrado.</div>
+    <?php else: ?>
+        <table>
+            <thead>
                 <tr>
-                    <td><?= $pos++ ?></td>
-                    <td><?= htmlspecialchars($r['regiao']) ?></td>
-                    <td class="num"><?= number_format($r['qtd_municipios'], 0, ',', '.') ?></td>
-                    <td class="num"><?= number_format((int)$r['total'], 0, ',', '.') ?></td>
-                    <td class="num"><?= number_format($pct, 2, ',', '.') ?>%</td>
-                    <td>
-                        <span class="barra"><span style="width: <?= number_format($largura, 2, '.', '') ?>%"></span></span>
-                    </td>
+                    <th>#</th>
+                    <th>Região</th>
+                    <th class="num">Municípios</th>
+                    <th class="num">Votos</th>
+                    <th class="num">% do total</th>
+                    <th>Proporção</th>
                 </tr>
-            <?php endforeach; ?>
-        </tbody>
-        <tfoot>
-            <tr>
-                <td colspan="2">Total</td>
-                <td class="num">
-                    <?php
-                        $somaMunicipios = 0;
-                        foreach ($regioes as $r) $somaMunicipios += $r['qtd_municipios'];
-                        echo number_format($somaMunicipios, 0, ',', '.');
-                    ?>
-                </td>
-                <td class="num"><?= number_format($totalGeral, 0, ',', '.') ?></td>
-                <td class="num">100,00%</td>
-                <td></td>
-            </tr>
-        </tfoot>
-    </table>
-<?php endif; ?>
-
-<?php if ($regioes): ?>
-    <h2>Detalhamento por município</h2>
-
-    <?php foreach ($regioes as $r): ?>
-        <details>
-            <summary>
-                <?= htmlspecialchars($r['regiao']) ?>
-                — <?= number_format((int)$r['total'], 0, ',', '.') ?> votos
-                em <?= number_format($r['qtd_municipios'], 0, ',', '.') ?> municípios
-            </summary>
-            <table>
-                <thead>
+            </thead>
+            <tbody>
+                <?php
+                $pos = 1;
+                $maiorReg = $regioes[0]['total'] ?? 0;
+                foreach ($regioes as $r):
+                    $pct     = $totalGeral > 0 ? ($r['total'] / $totalGeral) * 100 : 0;
+                    $largura = $maiorReg > 0 ? ($r['total'] / $maiorReg) * 100 : 0;
+                ?>
                     <tr>
-                        <th>Município</th>
-                        <th class="num">Votos</th>
-                        <th class="num">% da região</th>
+                        <td><?= $pos++ ?></td>
+                        <td><?= htmlspecialchars($r['regiao']) ?></td>
+                        <td class="num"><?= number_format($r['qtd_municipios'], 0, ',', '.') ?></td>
+                        <td class="num"><?= number_format((int)$r['total'], 0, ',', '.') ?></td>
+                        <td class="num"><?= number_format($pct, 2, ',', '.') ?>%</td>
+                        <td>
+                            <span class="barra"><span style="width: <?= number_format($largura, 2, '.', '') ?>%"></span></span>
+                        </td>
                     </tr>
-                </thead>
-                <tbody>
-                    <?php foreach ($munsPorRegiao[$r['regiao']] ?? [] as $m):
-                        $pctReg = $r['total'] > 0 ? ($m['total'] / $r['total']) * 100 : 0;
-                    ?>
+                <?php endforeach; ?>
+            </tbody>
+            <tfoot>
+                <tr>
+                    <td colspan="2">Total</td>
+                    <td class="num">
+                        <?php
+                            $somaMunicipios = 0;
+                            foreach ($regioes as $r) $somaMunicipios += $r['qtd_municipios'];
+                            echo number_format($somaMunicipios, 0, ',', '.');
+                        ?>
+                    </td>
+                    <td class="num"><?= number_format($totalGeral, 0, ',', '.') ?></td>
+                    <td class="num">100,00%</td>
+                    <td></td>
+                </tr>
+            </tfoot>
+        </table>
+    <?php endif; ?>
+
+    <?php if ($regioes): ?>
+        <h2>Detalhamento por município</h2>
+
+        <?php foreach ($regioes as $r): ?>
+            <details>
+                <summary>
+                    <?= htmlspecialchars($r['regiao']) ?>
+                    — <?= number_format((int)$r['total'], 0, ',', '.') ?> votos
+                    em <?= number_format($r['qtd_municipios'], 0, ',', '.') ?> municípios
+                </summary>
+                <table>
+                    <thead>
                         <tr>
-                            <td><?= htmlspecialchars($m['nomeMunicipio']) ?></td>
-                            <td class="num"><?= number_format((int)$m['total'], 0, ',', '.') ?></td>
-                            <td class="num"><?= number_format($pctReg, 2, ',', '.') ?>%</td>
+                            <th>Município</th>
+                            <th class="num">Votos</th>
+                            <th class="num">% da região</th>
                         </tr>
-                    <?php endforeach; ?>
-                </tbody>
-            </table>
-        </details>
-    <?php endforeach; ?>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($munsPorRegiao[$r['regiao']] ?? [] as $m):
+                            $pctReg = $r['total'] > 0 ? ($m['total'] / $r['total']) * 100 : 0;
+                        ?>
+                            <tr>
+                                <td><?= htmlspecialchars($m['nomeMunicipio']) ?></td>
+                                <td class="num"><?= number_format((int)$m['total'], 0, ',', '.') ?></td>
+                                <td class="num"><?= number_format($pctReg, 2, ',', '.') ?>%</td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </details>
+        <?php endforeach; ?>
+    <?php endif; ?>
+
 <?php endif; ?>
 
 <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>

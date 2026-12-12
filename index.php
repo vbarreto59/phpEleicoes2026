@@ -1,5 +1,5 @@
 <?php
-// index.php — Menu principal. Requer login.
+// index_card.php — Menu principal. Requer login.
 // ------------------------------------------------------------
 // Conexão automática (localhost ou remoto)
 // ------------------------------------------------------------
@@ -484,7 +484,7 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
 </div>
 
 <nav class="top-menu">
-    <span class="marca">Eleições PE 2026 - VERSÃO BETA 1.2</span>
+    <span class="marca">Eleições PE 2026 - VERSÃO BETA 1.3 - DEZ/2026</span>
 
     <!-- Grupo Geral -->
     <div class="dropdown">
@@ -503,21 +503,17 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
           
             <a href="comparar_colunas.php" target="_blank" rel="noopener noreferrer">
                 <span class="icone">📊</span>
-                <span class="texto">G3-Comparar Candidatos 1</span>
+                <span class="texto">G3-Comparar 3 Candidatos</span>
             </a>
 
-            <a href="comparar_candidatos.php" target="_blank" rel="noopener noreferrer">
-                <span class="icone">⚖️</span>
-                <span class="texto">G4-Comparar Candidatos 2</span>
-            </a>
 
             <a href="regioes.php" target="_blank" rel="noopener noreferrer">
                 <span class="icone">🌎</span>
-                <span class="texto">G5-Cand. por Regiões 1</span>
+                <span class="texto">G4-Cand. por Regiões 1</span>
             </a>              
             <a href="regioes_candidatos.php" target="_blank" rel="noopener noreferrer">
                 <span class="icone">🌎</span>
-                <span class="texto">G6-Cand. por Regiões 2</span>
+                <span class="texto">G5-Comparar 2 Cand. por Regiões</span>
             </a>
           
         </div>
@@ -614,6 +610,20 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
         </div>
     </div>
 
+<!-- Grupo Seções -->
+    <div class="dropdown">
+        <button type="button" class="gatilho">
+            📋 Seções <span class="seta">▼</span>
+        </button>
+        <div class="menu-drop">
+            <a href="municipio_zonas_secoes_list.php" target="_blank" rel="noopener noreferrer">
+                <span class="icone">👁️</span>
+                <span class="texto">S1-Municípios, Zonas e Seções</span>
+            </a>
+        </div>
+    </div>
+    
+
     <!-- Grupo ⚙ Admin -->
     <?php if ($__mostrarAdmin): ?>
     <div class="dropdown grupo-admin <?= $__ehSuper ? 'grupo-super' : '' ?>">
@@ -663,7 +673,7 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
 
 <div class="conteudo">
     <h1>Menu Principal — Eleições PE</h1>
-    <p>Todas as opções abrem em uma <strong>nova aba</strong>.</p>
+    
 
     <figure class="imagem-central">
         <img src="mapa1.jpg" alt="Mapa das zonas eleitorais de Pernambuco">

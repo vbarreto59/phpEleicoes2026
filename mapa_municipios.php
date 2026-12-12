@@ -6,7 +6,7 @@
 //   < 50 votos          → goiaba claro
 //   50 a 199 votos      → laranja claro
 //   >= 200 votos        → escala azul
-// Zoom: enquadra todo o estado (vertical + horizontal)
+// Zoom: enquadra todo o estado (ou foca no município filtrado)
 // Top N configurável no painel lateral
 // ------------------------------------------------------------
 require_once __DIR__ . '/conn_eleicoes.php';
@@ -65,8 +65,9 @@ if ($__ehSuper) {
 // ------------------------------------------------------------
 // Filtros
 // ------------------------------------------------------------
-$ano       = $_GET['ano']       ?? '';
-$candidato = $_GET['candidato'] ?? '';
+$ano       = trim((string)($_GET['ano']       ?? ''));
+$candidato = trim((string)($_GET['candidato'] ?? ''));
+$municipio = trim((string)($_GET['municipio'] ?? ''));
 
 // ------------------------------------------------------------
 // Top N configurável
@@ -77,8 +78,8 @@ $topRaw    = $_GET['top'] ?? '15';
 $opcoesTop = [10, 15, 20, 30, 50];
 
 if ($topRaw === 'todos' || $topRaw === 'all') {
-    $topN        = 'todos';
-    $topNLabel   = 'Todos';
+    $topN      = 'todos';
+    $topNLabel = 'Todos';
 } else {
     $topN = (int)$topRaw;
     if (!in_array($topN, $opcoesTop, true)) {
@@ -97,6 +98,10 @@ if ($ano !== '') {
 if ($candidato !== '') {
     $filtros[]            = "v.nomeCandidatoResp = :candidato";
     $params[':candidato'] = $candidato;
+}
+if ($municipio !== '') {
+    $filtros[]            = "v.nomeMunicipio = :municipio";
+    $params[':municipio'] = $municipio;
 }
 $where = $filtros ? 'WHERE ' . implode(' AND ', $filtros) : '';
 
@@ -142,6 +147,7 @@ if (($_GET['formato'] ?? '') === 'json') {
     echo json_encode([
         'ano'        => $ano,
         'candidato'  => $candidato,
+        'municipio'  => $municipio,
         'top'        => $topN,
         'total'      => $totalGeral,
         'max'        => $maxVotos,
@@ -165,13 +171,20 @@ $candidatos = $pdo->query(
      ORDER BY nomeCandidatoResp"
 )->fetchAll(PDO::FETCH_COLUMN);
 
+$municipiosLista = $pdo->query(
+    "SELECT DISTINCT nomeMunicipio
+     FROM votos
+     WHERE nomeMunicipio IS NOT NULL AND nomeMunicipio <> ''
+     ORDER BY nomeMunicipio"
+)->fetchAll(PDO::FETCH_COLUMN);
+
 // ------------------------------------------------------------
 // GeoJSON
 // ------------------------------------------------------------
 $geojsonPath   = __DIR__ . '/br_pe.json';
 $geojsonExiste = file_exists($geojsonPath);
 
-$rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
+$rotuloCandidato = $candidato !== '' ? $candidato : 'Todos os candidatos';
 ?>
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -186,6 +199,8 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
         integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
         crossorigin=""></script>
+
+<link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
 
 <style>
     body { font-family: Arial, sans-serif; margin: 20px; background:#f7f7f7; color:#333; }
@@ -219,7 +234,7 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
     label { font-weight:bold; font-size:13px; }
     select, button { padding:6px 8px; border-radius:4px; border:1px solid #ccc; font-size:14px; }
     button { cursor:pointer; border:none; }
-    .btn-consultar { background:#0069d9; color:#fff; padding:8px 16px; }
+    .btn-consultar { background:#0069d9; color:#fff; padding:8px 16px; font-weight:bold; }
     .btn-consultar:hover { background:#0053b3; }
     .btn-limpar { background:#6c757d; color:#fff; text-decoration:none;
                   padding:8px 14px; border-radius:4px; display:inline-block; font-size:14px; }
@@ -227,6 +242,18 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
     .btn-json { background:#198754; color:#fff; text-decoration:none;
                 padding:8px 14px; border-radius:4px; display:inline-block; font-size:14px; }
     .btn-json:hover { background:#146c43; }
+
+    /* Select2 dentro do formulário de filtro */
+    .campo-select2 { min-width: 230px; max-width: 300px; }
+    .select2-container--default .select2-selection--single {
+        height: 33px; border: 1px solid #ccc; border-radius: 4px; padding: 2px 6px;
+    }
+    .select2-container--default .select2-selection--single .select2-selection__rendered {
+        line-height: 27px; font-size: 14px; color: #333;
+    }
+    .select2-container--default .select2-selection--single .select2-selection__arrow {
+        height: 31px;
+    }
 
     .aviso { background:#fff3cd; border-left:5px solid #ffc107;
              padding:12px 16px; border-radius:6px; margin-bottom:20px; }
@@ -244,6 +271,7 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
     .kpi.laranja { border-left-color:#fd7e14; } .kpi.laranja .valor { color:#fd7e14; }
     .kpi.vermelho{ border-left-color:#dc3545; } .kpi.vermelho .valor { color:#dc3545; }
     .kpi.goiaba  { border-left-color:#e07a8b; } .kpi.goiaba .valor  { color:#e07a8b; }
+    .kpi.ciano   { border-left-color:#17a2b8; } .kpi.ciano .valor   { color:#17a2b8; }
 
     .grid { display:grid; grid-template-columns: 1fr 340px; gap: 20px; }
     @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
@@ -301,7 +329,6 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
     }
     .leaflet-tooltip.rotulo-municipio::before { display:none; }
 
-    /* Botão "Enquadrar PE" no canto superior esquerdo do mapa */
     .btn-fit-estado {
         background: #fff; color: #0b3d91; border: 1px solid #ccd;
         padding: 6px 10px; border-radius: 6px; font-size: 12px;
@@ -310,28 +337,24 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
     }
     .btn-fit-estado:hover { background: #eaf3fb; }
 
-
-
-/* ------------------------------------------------------------
-           Rodapé
-           ------------------------------------------------------------ */
-        .rodape {
-            background: #ffffff;
-            border-top: 1px solid #e3e3e3;
-            padding: 18px 20px;
-            text-align: center;
-            font-size: 13px;
-            color: #666;
-            box-shadow: 0 -1px 3px rgba(0,0,0,.04);
-        }
-        .rodape .autor { font-weight: bold; color: #0069d9; }
-        .rodape .ano { color: #444; }
-        .rodape .direitos { color: #888; font-size: 12px; }    
+    .rodape {
+        background: #ffffff;
+        border-top: 1px solid #e3e3e3;
+        padding: 18px 20px;
+        text-align: center;
+        font-size: 13px;
+        color: #666;
+        box-shadow: 0 -1px 3px rgba(0,0,0,.04);
+        margin-top: 24px;
+    }
+    .rodape .autor { font-weight: bold; color: #0069d9; }
+    .rodape .ano { color: #444; }
+    .rodape .direitos { color: #888; font-size: 12px; }    
 </style>
 </head>
 <body>
 
-<a href="index.php" class="link-voltar">&larr; Voltar ao menu</a>
+<a href="index_card.php" class="link-voltar">&larr; Voltar ao menu</a>
 
 <h1>Mapa por Município — PE</h1>
 
@@ -353,14 +376,6 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
     <a class="link-debug" href="?debug_sessao=1">🔍 ver sessão</a>
 </div>
 
-<div class="subtitulo">
-    Faixas de cor:
-    <b style="color:#c96a78;">goiaba claro</b> &lt; 50 votos ·
-    <b style="color:#b07a20;">laranja claro</b> 50–199 votos ·
-    <b style="color:#0b3d91;">escala azul</b> ≥ 200 votos.
-    Contornos tracejados delimitam cada município (<code>br_pe.json</code>).
-</div>
-
 <form class="filtro" method="get" action="mapa_municipios.php">
     <div class="linha">
         <label for="ano">Ano:</label>
@@ -375,15 +390,30 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
         </select>
 
         <label for="candidato">Candidato:</label>
-        <select name="candidato" id="candidato">
-            <option value="">Todos</option>
-            <?php foreach ($candidatos as $c): ?>
-                <option value="<?= htmlspecialchars($c) ?>"
-                    <?= $c === $candidato ? 'selected' : '' ?>>
-                    <?= htmlspecialchars($c) ?>
-                </option>
-            <?php endforeach; ?>
-        </select>
+        <div class="campo-select2">
+            <select name="candidato" id="candidato" style="width:100%;">
+                <option value="">Todos</option>
+                <?php foreach ($candidatos as $c): ?>
+                    <option value="<?= htmlspecialchars($c) ?>"
+                        <?= $c === $candidato ? 'selected' : '' ?>>
+                        <?= htmlspecialchars($c) ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+
+        <label for="municipio">Município:</label>
+        <div class="campo-select2">
+            <select name="municipio" id="municipio" style="width:100%;">
+                <option value="">Todos</option>
+                <?php foreach ($municipiosLista as $m): ?>
+                    <option value="<?= htmlspecialchars($m) ?>"
+                        <?= $m === $municipio ? 'selected' : '' ?>>
+                        <?= htmlspecialchars($m) ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+        </div>
 
         <label for="top">Top municípios:</label>
         <select name="top" id="top">
@@ -399,7 +429,6 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
 
         <button type="submit" class="btn-consultar">Aplicar</button>
         <a href="mapa_municipios.php" class="btn-limpar">Limpar</a>
-        
     </div>
 </form>
 
@@ -429,8 +458,14 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
     <div class="kpis">
         <div class="kpi">
             <div class="rotulo">Candidato</div>
-            <div class="valor" style="font-size:16px;"><?= htmlspecialchars($rotuloMunicipio) ?></div>
+            <div class="valor" style="font-size:16px;"><?= htmlspecialchars($rotuloCandidato) ?></div>
         </div>
+        <?php if ($municipio !== ''): ?>
+            <div class="kpi ciano">
+                <div class="rotulo">Município</div>
+                <div class="valor" style="font-size:16px;"><?= htmlspecialchars($municipio) ?></div>
+            </div>
+        <?php endif; ?>
         <?php if ($ano !== ''): ?>
             <div class="kpi roxo">
                 <div class="rotulo">Ano</div>
@@ -488,6 +523,7 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
         const DADOS = {
             ano:        <?= json_encode($ano,       JSON_UNESCAPED_UNICODE) ?>,
             candidato:  <?= json_encode($candidato, JSON_UNESCAPED_UNICODE) ?>,
+            municipio:  <?= json_encode($municipio, JSON_UNESCAPED_UNICODE) ?>,
             top:        <?= json_encode($topN,      JSON_UNESCAPED_UNICODE) ?>,
             total:      <?= (int)$totalGeral ?>,
             max:        <?= (int)$maxVotos ?>,
@@ -592,10 +628,6 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
 
         function enquadrarEstado(animar = true) {
             if (!estadoBounds || !estadoBounds.isValid()) return;
-
-            // fitBounds calcula automaticamente o zoom que caiba
-            // o retângulo INTEIRO (vertical + horizontal) no viewport.
-            // Sem maxZoom para não cortar o estado.
             mapa.fitBounds(estadoBounds, {
                 padding: [10, 10],
                 animate: animar
@@ -631,9 +663,8 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
                 return r.json();
             })
             .then(geojson => {
-                console.log('[GeoJSON] features:', geojson.features?.length);
-                console.log('[GeoJSON] properties da 1ª:', geojson.features?.[0]?.properties);
-                console.log('[Banco] municípios:', Object.keys(DADOS.municipios).length);
+                let camadaMunicipioFiltrado = null;
+                const alvoFiltroNorm = normalizar(DADOS.municipio);
 
                 geoLayer = L.geoJSON(geojson, {
                     style: feature => {
@@ -641,14 +672,15 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
                         const chave    = normalizar(nome);
                         const temMatch = Object.prototype.hasOwnProperty.call(VOTOS_NORM, chave);
                         const votos    = temMatch ? VOTOS_NORM[chave] : 0;
+                        const ehAlvo   = (alvoFiltroNorm !== '' && chave === alvoFiltroNorm);
 
                         return {
                             fillColor:   corPorVotos(votos, temMatch),
                             fillOpacity: 0.88,
-                            color:       COR_BORDA,
-                            weight:      1.1,
+                            color:       ehAlvo ? '#dc3545' : COR_BORDA,
+                            weight:      ehAlvo ? 3 : 1.1,
                             opacity:     1,
-                            dashArray:   '3,2'
+                            dashArray:   ehAlvo ? '' : '3,2'
                         };
                     },
 
@@ -661,6 +693,10 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
                                        ? ((votos / DADOS.total) * 100).toFixed(2) + '%'
                                        : '0%';
                         const faixa    = rotuloFaixa(votos, temMatch);
+
+                        if (alvoFiltroNorm !== '' && chave === alvoFiltroNorm) {
+                            camadaMunicipioFiltrado = lyr;
+                        }
 
                         const avisoSemMatch = temMatch ? '' :
                             '<div style="color:#ffd0d0;font-size:11px;">⚠️ não encontrado no banco</div>';
@@ -722,12 +758,14 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
                 // ---- Guarda os bounds para o enquadramento integral ----
                 estadoBounds = geoLayer.getBounds();
 
-                // Enquadra o estado inteiro já no carregamento
-                if (estadoBounds.isValid()) {
-                    // Dois passos: primeiro "fitBounds" sem animação,
-                    // depois um invalidateSize + re-fit para garantir que
-                    // o tamanho do container está correto (evita zoom
-                    // aplicado antes do layout final).
+                if (camadaMunicipioFiltrado) {
+                    camadaMunicipioFiltrado.bringToFront();
+                    mapa.invalidateSize();
+                    mapa.fitBounds(camadaMunicipioFiltrado.getBounds(), { maxZoom: 10 });
+                    setTimeout(() => {
+                        camadaMunicipioFiltrado.openPopup();
+                    }, 120);
+                } else if (estadoBounds.isValid()) {
                     mapa.invalidateSize();
                     enquadrarEstado(false);
                     setTimeout(() => {
@@ -788,28 +826,10 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
                 document.getElementById('mapa').replaceWith(aviso);
             });
 
-        // ------------------------------------------------------------
-        // Re-enquadra ao redimensionar a janela (se o usuário não
-        // mexeu no zoom manualmente, mantém o estado sempre visível)
-        // ------------------------------------------------------------
-        let usuarioMexeuNoZoom = false;
-        mapa.on('zoomstart', e => {
-            // Ignora zoomstart disparado pelo próprio fitBounds
-            if (e.hard === true) return;
-        });
-        mapa.on('zoomend', () => {
-            if (estadoBounds && estadoBounds.isValid()) {
-                // Se o usuário deu zoom muito longe do estado, não força nada.
-                // Só re-enquadra em resize se o viewport atual ainda inclui PE.
-            }
-        });
-
         window.addEventListener('resize', () => {
             if (!estadoBounds || !estadoBounds.isValid()) return;
-            // Só re-enquadra se o usuário não estiver com zoom muito próximo
-            // (evita perder a posição de quem está analisando um município).
             const z = mapa.getZoom();
-            if (z <= 9) {
+            if (z <= 9 && !DADOS.municipio) {
                 mapa.invalidateSize();
                 enquadrarEstado(false);
             } else {
@@ -867,6 +887,33 @@ $rotuloMunicipio = $candidato !== '' ? $candidato : 'Todos os candidatos';
     &middot;
     <span class="direitos">Todos os direitos reservados.</span>
 </footer>
+
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/i18n/pt-BR.js"></script>
+<script>
+    (function () {
+        if (typeof jQuery === 'undefined' || typeof jQuery.fn.select2 === 'undefined') return;
+
+        function removerAcentos(s) {
+            return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        }
+        function matcherSemAcento(params, data) {
+            if (jQuery.trim(params.term) === '') return data;
+            const termo = removerAcentos(params.term.toLowerCase());
+            const texto = removerAcentos((data.text || '').toLowerCase());
+            return texto.indexOf(termo) > -1 ? data : null;
+        }
+
+        jQuery('#candidato, #municipio').select2({
+            language: 'pt-BR',
+            width: '100%',
+            allowClear: true,
+            placeholder: 'Todos',
+            matcher: matcherSemAcento
+        });
+    })();
+</script>
 
 </body>
 </html>

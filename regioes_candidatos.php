@@ -620,9 +620,9 @@ $regiao = $_GET['regiao'] ?? '';
 </head>
 <body>
 
-<a href="index.php" class="link-voltar">&larr; Voltar ao menu</a>
+<a href="index_card.php" class="link-voltar">&larr; Voltar ao menu</a>
 
-<h1>Comparar Candidatos por Região</h1>
+<h1>Comparar 2 Candidatos por Região</h1>
 <div class="subtitulo">
     Selecione até <b>2 candidatos</b> para comparar a distribuição de votos em cada região.
 </div>

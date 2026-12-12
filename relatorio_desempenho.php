@@ -736,7 +736,7 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
 </head>
 <body>
 
-<a href="index.php" class="link-voltar no-print">&larr; Voltar ao menu</a>
+<a href="index_card.php" class="link-voltar no-print">&larr; Voltar ao menu</a>
 
 <h1>Relatório de Desempenho</h1>
 

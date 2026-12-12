@@ -552,7 +552,7 @@ $debug = isset($_GET['debug']) && $_GET['debug'] === '1';
 </head>
 <body>
 
-<h1>Comparação de Candidatos — por Município / Zona</h1>
+<h1>Comparação de até 3 Candidatos</h1>
 
 <div class="barra-usuario <?= $isAdmin ? ($__ehSuper ? 'super' : 'admin') : '' ?>">
     <span>👤 <span class="nome-user"><?= htmlspecialchars($__u['nome'] ?? '—') ?></span></span>

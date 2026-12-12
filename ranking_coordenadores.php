@@ -476,7 +476,7 @@ $totalPct = $totalEsperado > 0
 </head>
 <body>
 
-<a href="index.php" class="link-voltar">&larr; Voltar ao menu</a>
+<a href="index_card.php" class="link-voltar">&larr; Voltar ao menu</a>
 
 <!-- ============================================================
      CARD DO USUÁRIO LOGADO

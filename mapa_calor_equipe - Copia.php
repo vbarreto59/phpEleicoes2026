@@ -678,7 +678,7 @@ unset($g);
 </head>
 <body>
 
-<a href="index.php" class="link-voltar">&larr; Voltar ao menu</a>
+<a href="index_card.php" class="link-voltar">&larr; Voltar ao menu</a>
 
 <div class="barra-usuario <?= $isAdmin ? ($__ehSuper ? 'super' : 'admin') : '' ?>">
     <span>

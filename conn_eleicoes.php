@@ -114,7 +114,7 @@ $DB_NAME = $cfg['banco'];
 $DB_USER = $cfg['usuario'];
 $DB_PASS = $cfg['senha'];
 
-// Expõe também para outros arquivos (index.php usa isso para o banner)
+// Expõe também para outros arquivos (index_card.php usa isso para o banner)
 $GLOBALS['APP_ENV_ATUAL']     = $AMBIENTE;
 $GLOBALS['APP_DB_ATUAL']      = $DB_NAME;
 $GLOBALS['APP_DB_HOST_ATUAL'] = $DB_HOST;

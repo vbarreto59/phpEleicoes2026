@@ -1,14 +1,6 @@
 <?php
 // ------------------------------------------------------------
 // zonas_bairros.php
-// Lista votos por BAIRRO, com agrupamento opcional por REGIÃO.
-// Bairros vêm de secoes_enderecos; região vem da tabela bairros
-// (que aponta para regioes_bairro). Inclui KPI e filtro por
-// tipo_voto (Opinião / Estrutura) da tabela bairros.
-//
-// IMPORTANTE: nenhuma query pesada é executada enquanto o filtro
-// mínimo (município) não for definido. Isso evita travar a página
-// processando todos os registros na primeira entrada.
 // ------------------------------------------------------------
 require_once __DIR__ . '/conn_eleicoes.php';
 require_once __DIR__ . '/auth.php';
@@ -50,6 +42,70 @@ function corTipoVoto($tipo) {
 }
 
 // ============================================================
+// DETECÇÃO DE ESTRUTURAS
+// ============================================================
+$colsSec   = [];
+$temSecEnd = false;
+try {
+    foreach ($pdo->query("SHOW COLUMNS FROM secoes_enderecos") as $c) {
+        $colsSec[] = $c['Field'];
+    }
+    $temSecEnd = true;
+} catch (Exception $e) {
+    $temSecEnd = false;
+}
+
+$COL_BAIRRO = null;
+if ($temSecEnd) {
+    foreach (['bairro', 'nomeBairro', 'bairroSecao', 'nmBairro'] as $cand) {
+        if (in_array($cand, $colsSec, true)) { $COL_BAIRRO = $cand; break; }
+    }
+}
+
+// ============================================================
+// ENDPOINT AJAX — popula bairros e zonas ao selecionar município
+// ============================================================
+if (($_GET['ajax'] ?? '') === 'bairros_zonas') {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+
+    $munAjax = trim((string)($_GET['municipio'] ?? ''));
+    $bairrosOut = [];
+    $zonasOut   = [];
+
+    if ($munAjax !== '') {
+        if ($COL_BAIRRO !== null) {
+            $sqlB = "SELECT DISTINCT `$COL_BAIRRO` FROM secoes_enderecos
+                     WHERE `$COL_BAIRRO` IS NOT NULL AND `$COL_BAIRRO` <> ''
+                       AND nomeMunicipio = :mun
+                     ORDER BY `$COL_BAIRRO`";
+            $stmtB = $pdo->prepare($sqlB);
+            $stmtB->execute([':mun' => $munAjax]);
+            $bairrosOut = $stmtB->fetchAll(PDO::FETCH_COLUMN);
+        }
+
+        $stmtZ = $pdo->prepare(
+            "SELECT DISTINCT numeroZona FROM votos
+              WHERE nomeMunicipio = :mun
+              ORDER BY numeroZona"
+        );
+        $stmtZ->execute([':mun' => $munAjax]);
+        foreach ($stmtZ->fetchAll(PDO::FETCH_COLUMN) as $zn) {
+            $zonasOut[] = [
+                'val'   => (int)$zn,
+                'label' => fmtZona3($zn),
+            ];
+        }
+    }
+
+    echo json_encode([
+        'bairros' => $bairrosOut,
+        'zonas'   => $zonasOut,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+// ============================================================
 // USUÁRIO LOGADO
 // ============================================================
 $__u = usuarioLogado();
@@ -76,27 +132,6 @@ $__rotuloPerfil = function_exists('rotuloPerfil')
 $__classePerfil = function_exists('classePerfil')
                     ? classePerfil($__perfil)
                     : ('perfil-' . $__perfil);
-
-// ============================================================
-// DETECÇÃO DE ESTRUTURAS
-// ============================================================
-$colsSec   = [];
-$temSecEnd = false;
-try {
-    foreach ($pdo->query("SHOW COLUMNS FROM secoes_enderecos") as $c) {
-        $colsSec[] = $c['Field'];
-    }
-    $temSecEnd = true;
-} catch (Exception $e) {
-    $temSecEnd = false;
-}
-
-$COL_BAIRRO = null;
-if ($temSecEnd) {
-    foreach (['bairro', 'nomeBairro', 'bairroSecao', 'nmBairro'] as $cand) {
-        if (in_array($cand, $colsSec, true)) { $COL_BAIRRO = $cand; break; }
-    }
-}
 
 // Tabelas de região
 $temBairros = false;
@@ -158,7 +193,6 @@ $joinRegiao   = '';
 $selectRegiao = [];
 
 if ($temRegiao) {
-    // A subquery também expõe b_tipo_voto (se a coluna existir)
     $selTipoSub = $temTipoVoto
         ? ", MIN(b.tipo_voto COLLATE $COLL) AS b_tipo_voto"
         : ", NULL AS b_tipo_voto";
@@ -403,7 +437,6 @@ if ($temTipoVoto && $filtroDefinido && $linhas) {
         }
     }
 
-    // Ordena seguindo a ordem de $TIPOS_VOTO_VALIDOS
     $ordemTipo = array_flip($TIPOS_VOTO_VALIDOS);
     uksort($kpisTipoVoto, function($a, $b) use ($ordemTipo) {
         $oa = $ordemTipo[$a] ?? 999;
@@ -662,9 +695,7 @@ if ($temRegiao) {
     }
     .regiao-card .rodape-pct b { color: #333; }
 
-    /* ============================================================
-       KPIs por Tipo de Voto (reaproveita o estilo dos regiao-card)
-       ============================================================ */
+    /* KPIs por Tipo de Voto */
     .tipos-kpis {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -725,7 +756,7 @@ if ($temRegiao) {
     }
     .tipo-card .rodape-pct b { color: #333; }
 
-    /* Barra-resumo única de tipos de voto (opcional) */
+    /* Barra-resumo única de tipos de voto */
     .tipos-resumo {
         background:#fff; border-radius: 10px;
         padding: 14px 20px 12px;
@@ -1180,12 +1211,12 @@ if ($temFiltro):
 
         <div class="passos">
             <b>Como usar:</b><br>
-            • 🏙️ Escolha um <b>município</b> (obrigatório)<br>
-            • 📅 Opcional: filtre por <b>ano</b> e <b>candidato</b><br>
-            • 🌎 Opcional: filtre por <b>região</b> (Zona Norte, Zona Sul, etc.)<br>
-            • 🏷️ Opcional: filtre por <b>tipo de voto</b> (Opinião / Estrutura)<br>
-            • 🏘️ Opcional: filtre por <b>bairro</b> ou <b>zona</b><br>
-            • 🗂️ Marque <b>"Agrupar por região"</b> para ver os blocos por região<br>
+- 🏙️ Escolha um <b>município</b> (obrigatório)<br>
+- 📅 Opcional: filtre por <b>ano</b> e <b>candidato</b><br>
+- 🌎 Opcional: filtre por <b>região</b> (Zona Norte, Zona Sul, etc.)<br>
+- 🏷️ Opcional: filtre por <b>tipo de voto</b> (Opinião / Estrutura)<br>
+- 🏘️ Opcional: filtre por <b>bairro</b> ou <b>zona</b><br>
+- 🗂️ Marque <b>"Agrupar por região"</b> para ver os blocos por região<br>
             <br>
             Depois clique em <b>Consultar</b>.
         </div>
@@ -1287,9 +1318,7 @@ if ($temFiltro):
     </div>
     <?php endif; ?>
 
-    <!-- ============================================================
-         KPI por TIPO DE VOTO (barra-resumo única)
-         ============================================================ -->
+    <!-- KPI por TIPO DE VOTO (barra-resumo única) -->
     <?php if ($temTipoVoto && $kpisTipoVoto):
         $totalTipoVotos = 0;
         foreach ($kpisTipoVoto as $k) $totalTipoVotos += $k['votos'];
@@ -1386,9 +1415,7 @@ if ($temFiltro):
         </div>
     <?php endif; ?>
 
-    <!-- ============================================================
-         KPIs por REGIÃO
-         ============================================================ -->
+    <!-- KPIs por REGIÃO -->
     <?php if ($temRegiao && $kpisRegiao): ?>
         <h2>🌎 Resumo por região — <?= htmlspecialchars($municipio) ?></h2>
         <div class="regioes-kpis">
@@ -1748,7 +1775,6 @@ if ($temFiltro):
 
         function initSel($el, placeholder) {
             if (!$el || !$el.length) return;
-            if ($el.prop('disabled')) return;
             $el.select2({
                 language: 'pt-BR',
                 placeholder: placeholder,
@@ -1784,10 +1810,55 @@ if ($temFiltro):
             });
         }
 
+        function resetarBairroEZona(textoBairro, textoZona, desabilitar) {
+            if ($bairro.length) {
+                $bairro.empty().append(new Option(textoBairro, '', true, true));
+                $bairro.prop('disabled', desabilitar).trigger('change');
+            }
+            if ($zona.length) {
+                $zona.empty().append(new Option(textoZona, '', true, true));
+                $zona.prop('disabled', desabilitar).trigger('change');
+            }
+        }
+
+        async function carregarBairrosEZonas(mun) {
+            if (!mun) {
+                resetarBairroEZona('— Selecione município —', '—', true);
+                return;
+            }
+
+            resetarBairroEZona('Carregando...', 'Carregando...', true);
+
+            try {
+                const url = 'zonas_bairros.php?ajax=bairros_zonas&municipio=' + encodeURIComponent(mun);
+                const resp = await fetch(url, { cache: 'no-store' });
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                const dados = await resp.json();
+
+                if ($bairro.length) {
+                    $bairro.empty().append(new Option('Todos', '', true, true));
+                    (dados.bairros || []).forEach(b => {
+                        $bairro.append(new Option(b, b, false, false));
+                    });
+                    $bairro.prop('disabled', false).trigger('change');
+                }
+
+                if ($zona.length) {
+                    $zona.empty().append(new Option('Todas', '', true, true));
+                    (dados.zonas || []).forEach(z => {
+                        $zona.append(new Option(z.label, String(z.val), false, false));
+                    });
+                    $zona.prop('disabled', false).trigger('change');
+                }
+            } catch (e) {
+                console.error('Erro ao carregar bairros/zonas:', e);
+                resetarBairroEZona('Erro ao carregar', 'Erro ao carregar', true);
+            }
+        }
+
         if ($municipio.length) {
-            $municipio.on('select2:select select2:clear', function () {
-                if ($bairro.length) $bairro.val('').trigger('change.select2');
-                if ($zona.length)   $zona.val('').trigger('change.select2');
+            $municipio.on('change', function () {
+                carregarBairrosEZonas(jQuery(this).val() || '');
             });
         }
     })();

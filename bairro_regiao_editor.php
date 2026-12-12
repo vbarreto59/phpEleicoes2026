@@ -780,7 +780,7 @@ $queryAtual = $_GET;
 </head>
 <body>
 
-<a href="index.php" class="link-voltar">&larr; Voltar ao menu</a>
+<a href="index_card.php" class="link-voltar">&larr; Voltar ao menu</a>
 
 <div class="barra-usuario <?= $isAdmin ? ($__ehSuper ? 'super' : 'admin') : '' ?>">
     <span>
@@ -968,46 +968,7 @@ $queryAtual = $_GET;
     </div>
 </form>
 
-<!-- ============================================================
-     PAINEL DE BAIRROS NÃO CADASTRADOS
-     ============================================================ -->
-<?php if ($qtdSemCadastro > 0): ?>
-    <div class="painel-pendentes">
-        <h3>⚠️ <?= number_format($qtdSemCadastro, 0, ',', '.') ?> bairro(s) nas seções sem cadastro em <code>bairros</code></h3>
-        <p>
-            Estes bairros existem em <code>secoes_enderecos</code>, mas não estão
-            cadastrados na tabela <code>bairros</code>. Cadastre-os para que
-            apareçam com região no <a href="zonas_bairros.php">relatório de bairros</a>.
-        </p>
 
-        <?php if ($podeEditar): ?>
-            <?php
-            $limite = 60;
-            $mostrar = array_slice($bairrosSemCadastro, 0, $limite);
-            ?>
-            <div class="tags-pendentes">
-                <?php foreach ($mostrar as $bp): ?>
-                    <span class="tag-pendente"
-                          data-bairro="<?= h($bp['bairro']) ?>"
-                          data-municipio="<?= h($bp['municipio']) ?>"
-                          style="cursor:pointer;"
-                          title="Clique para adicionar como novo bairro">
-                        <?= h($bp['bairro']) ?>
-                        <span class="mun">— <?= h($bp['municipio']) ?></span>
-                    </span>
-                <?php endforeach; ?>
-                <?php if (count($bairrosSemCadastro) > $limite): ?>
-                    <span class="tag-pendente" style="background:#f5f5f5; color:#666;">
-                        + <?= (count($bairrosSemCadastro) - $limite) ?> outro(s)...
-                    </span>
-                <?php endif; ?>
-            </div>
-            <p style="font-size:12px; color:#888; margin:0;">
-                💡 Dica: clique em uma tag para preencher o formulário abaixo com o nome e o município.
-            </p>
-        <?php endif; ?>
-    </div>
-<?php endif; ?>
 
 <!-- ============================================================
      FORM DE ADICIONAR NOVO BAIRRO

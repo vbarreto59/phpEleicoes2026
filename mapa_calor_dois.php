@@ -435,7 +435,7 @@ $regioes = $pdo->query(
 </head>
 <body>
 
-<a href="index.php" class="link-voltar">&larr; Voltar ao menu</a>
+<a href="index_card.php" class="link-voltar">&larr; Voltar ao menu</a>
 
 <h1>Mapa de Calor — Candidatos</h1>
 

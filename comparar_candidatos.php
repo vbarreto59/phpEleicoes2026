@@ -506,7 +506,7 @@ function maiorDaLinha(array $linha, array $candidatos): int {
 </head>
 <body>
 
-<a href="index.php" class="link-voltar">&larr; Voltar ao menu</a>
+<a href="index_card.php" class="link-voltar">&larr; Voltar ao menu</a>
 
 <h1>Comparar Candidatos por Município</h1>
 

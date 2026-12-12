@@ -18,7 +18,7 @@ if (!ehAdmin()) {
                     background:#fdecea;border-left:5px solid #dc3545;border-radius:6px;">
             <h2 style="margin:0 0 10px;color:#a71d2a;">🚫 Acesso restrito</h2>
             <p style="margin:0 0 12px;">Esta página é exclusiva para administradores.</p>
-            <a href="index.php" style="color:#0069d9;">&larr; Voltar ao menu</a>
+            <a href="index_card.php" style="color:#0069d9;">&larr; Voltar ao menu</a>
         </div>
     ');
 }
@@ -574,7 +574,7 @@ foreach ($usuarios as $u) {
 </head>
 <body>
 
-<a href="index.php" class="link-voltar">&larr; Voltar ao menu</a>
+<a href="index_card.php" class="link-voltar">&larr; Voltar ao menu</a>
 
 <h1>Gerenciar Usuários</h1>
 <p class="subtitulo">

@@ -1059,7 +1059,7 @@ $debugSecao  = isset($_GET['debug_secao']);
 </head>
 <body>
 
-<a href="index.php" class="link-voltar">&larr; Voltar ao menu</a>
+<a href="index_card.php" class="link-voltar">&larr; Voltar ao menu</a>
 
 <h1>Candidatos e Campanhas</h1>
 
@@ -1172,6 +1172,16 @@ $debugSecao  = isset($_GET['debug_secao']);
             </select>
         <?php endif; ?>
 
+        <label for="candidato">Candidato:</label>
+        <select name="candidato" id="candidato">
+            <option value="">— selecione —</option>
+            <?php foreach ($candidatos as $c): ?>
+                <option value="<?= htmlspecialchars($c) ?>" <?= $c === $candidato ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($c) ?>
+                </option>
+            <?php endforeach; ?>
+        </select>
+
         <label for="cargo">Cargo:</label>
         <select name="cargo" id="cargo">
             <option value="">Todos</option>
@@ -1182,15 +1192,7 @@ $debugSecao  = isset($_GET['debug_secao']);
             <?php endforeach; ?>
         </select>
 
-        <label for="candidato">Candidato:</label>
-        <select name="candidato" id="candidato">
-            <option value="">— selecione —</option>
-            <?php foreach ($candidatos as $c): ?>
-                <option value="<?= htmlspecialchars($c) ?>" <?= $c === $candidato ? 'selected' : '' ?>>
-                    <?= htmlspecialchars($c) ?>
-                </option>
-            <?php endforeach; ?>
-        </select>
+
 
         <label for="regiao">Região:</label>
         <select name="regiao" id="regiao">

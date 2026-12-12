@@ -5,7 +5,7 @@ date_default_timezone_set('America/Sao_Paulo');
 
 // Se já está logado, vai pro index
 if (!empty($_SESSION['usuario_id'])) {
-    header('Location: index.php');
+    header('Location: index_card.php');
     exit;
 }
 
@@ -144,7 +144,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($redirect !== '' && strpos($redirect, '://') === false) {
                     header("Location: $redirect");
                 } else {
-                    header('Location: index.php');
+                    header('Location: index_card.php');
                 }
 
                 // ---------- Fecha a resposta HTTP ----------
