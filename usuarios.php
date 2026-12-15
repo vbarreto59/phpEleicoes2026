@@ -582,23 +582,8 @@ foreach ($usuarios as $u) {
     Somente administradores têm acesso a esta página.
 </p>
 
-<div class="aviso-seg">
-    🔓 <strong>Atenção:</strong> as senhas são armazenadas em <strong>texto puro</strong>
-    (sem criptografia). Qualquer pessoa com acesso ao banco de dados consegue lê-las.
-    Use apenas em ambiente controlado.
-</div>
 
-<?php if (!$TEM_SENHA_VISIVEL): ?>
-    <div class="aviso-info">
-        ℹ A coluna <code>senha_visivel</code> ainda não existe. As senhas estão sendo
-        gravadas em <code>senha_hash</code> em texto puro. Se quiser uma coluna espelho
-        dedicada, rode:
-        <br><br>
-        <code style="display:block;background:#fff;padding:8px;border-radius:4px;font-size:12px;">
-            ALTER TABLE usuarios ADD COLUMN senha_visivel VARCHAR(100) NULL AFTER senha_hash;
-        </code>
-    </div>
-<?php endif; ?>
+
 
 <div class="kpis">
     <div class="kpi">

@@ -1,5 +1,5 @@
 <?php
-// index_card.php — Menu principal em cards. Requer login.
+// index_card.php — Menu principal em cards com navegação por abas. Requer login.
 // ------------------------------------------------------------
 // Conexão automática (localhost ou remoto)
 // ------------------------------------------------------------
@@ -185,7 +185,7 @@ $__iconeAmb  = $__ehLocal ? '🖥' : '🌐';
         }
 
         /* ============================================================
-           CONTEÚDO PRINCIPAL E GRUPOS DE CARDS
+           CONTEÚDO PRINCIPAL
            ============================================================ */
         .conteudo {
             flex: 1;
@@ -201,7 +201,7 @@ $__iconeAmb  = $__ehLocal ? '🖥' : '🌐';
             justify-content: space-between;
             flex-wrap: wrap;
             gap: 12px;
-            margin-bottom: 24px;
+            margin-bottom: 20px;
             padding-bottom: 14px;
             border-bottom: 2px solid #e3e8ee;
         }
@@ -214,34 +214,137 @@ $__iconeAmb  = $__ehLocal ? '🖥' : '🌐';
             font-size: 14px;
         }
 
-        .grupo-secao {
-            margin-bottom: 30px;
-        }
-        .grupo-titulo {
-            font-size: 16px;
-            font-weight: bold;
-            color: #2c3e50;
-            margin-bottom: 14px;
-            padding: 8px 14px;
-            background: #fff;
-            border-left: 4px solid #0069d9;
-            border-radius: 6px;
-            box-shadow: 0 1px 2px rgba(0,0,0,.05);
+        /* ============================================================
+           NAVEGAÇÃO POR ABAS (TABS)
+           ============================================================ */
+        .tabs-nav {
             display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 0;
+            border-bottom: 2px solid #dce3ec;
+            padding-bottom: 0;
+        }
+        .tab-btn {
+            appearance: none;
+            border: 1px solid #dce3ec;
+            border-bottom: none;
+            background: #eef2f7;
+            color: #4a5568;
+            font-family: inherit;
+            font-size: 14px;
+            font-weight: bold;
+            padding: 11px 18px;
+            border-radius: 8px 8px 0 0;
+            cursor: pointer;
+            display: inline-flex;
             align-items: center;
             gap: 8px;
+            position: relative;
+            top: 2px;
+            transition: background .15s, color .15s, border-color .15s;
         }
-        .grupo-secao.grupo-admin .grupo-titulo {
-            border-left-color: #ffc107;
-            color: #856404;
-            background: #fffdf5;
+        .tab-btn:hover {
+            background: #ffffff;
+            color: #1a202c;
         }
-        .grupo-secao.grupo-admin.grupo-super .grupo-titulo {
-            border-left-color: #dc3545;
-            color: #a71d2a;
-            background: #fff8f8;
+        .tab-btn .tab-badge {
+            font-size: 11px;
+            padding: 2px 7px;
+            border-radius: 10px;
+            background: rgba(0, 0, 0, 0.08);
+            color: inherit;
+            font-weight: bold;
         }
 
+        /* Aba ativa por cor de seção */
+        .tab-btn.active {
+            background: #ffffff;
+            border-color: #dce3ec;
+            border-bottom: 2px solid #ffffff;
+            z-index: 2;
+        }
+        .tab-btn[data-tab="geral"].active {
+            color: #0069d9;
+            border-top: 3px solid #0069d9;
+        }
+        .tab-btn[data-tab="equipe"].active {
+            color: #1e7e34;
+            border-top: 3px solid #28a745;
+        }
+        .tab-btn[data-tab="zonas"].active {
+            color: #59359a;
+            border-top: 3px solid #6f42c1;
+        }
+        .tab-btn[data-tab="secoes"].active {
+            color: #c96008;
+            border-top: 3px solid #fd7e14;
+        }
+        .tab-btn[data-tab="admin"].active {
+            color: #856404;
+            border-top: 3px solid #ffc107;
+        }
+        .tab-btn[data-tab="admin"].tab-super.active {
+            color: #a71d2a;
+            border-top: 3px solid #dc3545;
+        }
+
+        /* Painel da Aba */
+        .tabs-container {
+            background: #ffffff;
+            border: 1px solid #dce3ec;
+            border-top: none;
+            border-radius: 0 0 10px 10px;
+            padding: 24px;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, .04);
+        }
+        .tab-pane {
+            display: none;
+            animation: fadeInTab .18s ease-in-out;
+        }
+        .tab-pane.active {
+            display: block;
+        }
+        @keyframes fadeInTab {
+            from { opacity: 0; transform: translateY(4px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+
+        /* ============================================================
+           SUBSEÇÃO DENTRO DA ABA
+           ============================================================ */
+        .subsecao {
+            margin-top: 22px;
+            padding: 16px;
+            background: #eef6f3;
+            border: 1px solid #d1e9e0;
+            border-left: 4px solid #20c997;
+            border-radius: 8px;
+        }
+        .subsecao-titulo {
+            font-size: 14px;
+            font-weight: bold;
+            color: #138563;
+            margin-bottom: 12px;
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            letter-spacing: .2px;
+        }
+
+        /* Subseção Financeiro */
+        .subsecao.subsecao-financeiro {
+            background: #edf8f7;
+            border-color: #ccebe8;
+            border-left: 4px solid #0d9488;
+        }
+        .subsecao.subsecao-financeiro .subsecao-titulo {
+            color: #0f766e;
+        }
+
+        /* ============================================================
+           CARDS
+           ============================================================ */
         .cards-grid {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
@@ -301,10 +404,6 @@ $__iconeAmb  = $__ehLocal ? '🖥' : '🌐';
         }
 
         /* Variações de cor por grupo */
-        .grupo-analise .menu-card { border-top-color: #17a2b8; }
-        .grupo-analise .menu-card .card-icone { background: #e8f7fa; }
-        .grupo-analise .menu-card .card-codigo { color: #117a8b; }
-
         .grupo-equipe .menu-card { border-top-color: #28a745; }
         .grupo-equipe .menu-card .card-icone { background: #eaf7ed; }
         .grupo-equipe .menu-card .card-codigo { color: #1e7e34; }
@@ -313,9 +412,9 @@ $__iconeAmb  = $__ehLocal ? '🖥' : '🌐';
         .grupo-equipe .menu-card.card-cadastro .card-icone { background: #e6faf4; }
         .grupo-equipe .menu-card.card-cadastro .card-codigo { color: #138563; }
 
-        .grupo-equipe .menu-card.card-financeiro { border-top-color: #0d9488; }
-        .grupo-equipe .menu-card.card-financeiro .card-icone { background: #e6f7f5; }
-        .grupo-equipe .menu-card.card-financeiro .card-codigo { color: #0f766e; }
+        .menu-card.card-financeiro { border-top-color: #0d9488; }
+        .menu-card.card-financeiro .card-icone { background: #e6f7f5; }
+        .menu-card.card-financeiro .card-codigo { color: #0f766e; }
 
         .grupo-zonas .menu-card { border-top-color: #6f42c1; }
         .grupo-zonas .menu-card .card-icone { background: #f2ecfb; }
@@ -329,6 +428,10 @@ $__iconeAmb  = $__ehLocal ? '🖥' : '🌐';
         .grupo-admin .menu-card .card-icone { background: #fff8e1; }
         .grupo-admin .menu-card .card-codigo { color: #856404; }
 
+        .grupo-admin .menu-card.card-financeiro { border-top-color: #0d9488; }
+        .grupo-admin .menu-card.card-financeiro .card-icone { background: #e6f7f5; }
+        .grupo-admin .menu-card.card-financeiro .card-codigo { color: #0f766e; }
+
         .grupo-admin.grupo-super .menu-card.admin-destaque {
             border-top-color: #dc3545;
         }
@@ -338,31 +441,6 @@ $__iconeAmb  = $__ehLocal ? '🖥' : '🌐';
         .grupo-admin.grupo-super .menu-card.admin-destaque .card-codigo,
         .grupo-admin.grupo-super .menu-card.admin-destaque .card-titulo {
             color: #a71d2a;
-        }
-
-        /* ============================================================
-           IMAGEM CENTRALIZADA
-           ============================================================ */
-        .imagem-central {
-            margin: 36px auto 0;
-            max-width: 820px;
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-            align-items: center;
-        }
-        .imagem-central img {
-            display: block;
-            max-width: 100%;
-            height: auto;
-            border-radius: 8px;
-            box-shadow: 0 4px 16px rgba(0,0,0,.12);
-            border: 1px solid #e3e3e3;
-        }
-        .imagem-central figcaption {
-            margin-top: 10px;
-            font-size: 13px;
-            color: #888;
         }
 
         /* ============================================================
@@ -381,7 +459,27 @@ $__iconeAmb  = $__ehLocal ? '🖥' : '🌐';
         .rodape .ano { color: #444; }
         .rodape .direitos { color: #888; font-size: 12px; }
 
-        @media (max-width: 600px) {
+        @media (max-width: 768px) {
+            .tabs-nav {
+                flex-direction: column;
+                border-bottom: none;
+                gap: 6px;
+                margin-bottom: 12px;
+            }
+            .tab-btn {
+                border: 1px solid #dce3ec;
+                border-radius: 6px;
+                top: 0;
+                justify-content: space-between;
+            }
+            .tab-btn.active {
+                border-bottom: 1px solid #dce3ec;
+            }
+            .tabs-container {
+                border-top: 1px solid #dce3ec;
+                border-radius: 8px;
+                padding: 16px;
+            }
             .cards-grid { grid-template-columns: 1fr; }
             .topo-banner { font-size: 11.5px; padding: 8px 12px; gap: 6px; }
         }
@@ -454,236 +552,307 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
 <main class="conteudo">
     <div class="cabecalho-pagina">
         <h1>Menu Principal — Eleições PE</h1>
-        <span class="subtitulo">Selecione um módulo abaixo para abrir em nova aba</span>
+        <span class="subtitulo">Selecione uma aba e clique no módulo para abrir em nova janela</span>
     </div>
 
-    <!-- GRUPO: GERAL -->
-    <section class="grupo-secao grupo-geral">
-        <h2 class="grupo-titulo">📋 Geral</h2>
-        <div class="cards-grid">
-            <a href="candidatos_campanhas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">🧑</span>
-                <div class="card-info">
-                    <span class="card-codigo">G1</span>
-                    <span class="card-titulo">Listagem Geral</span>
-                </div>
-            </a>
+    <!-- BARRA DE ABAS -->
+    <nav class="tabs-nav" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="equipe" role="tab" aria-selected="true">
+            <span>👥 Coordenadores e Lideranças</span>
+            <span class="tab-badge">7</span>
+        </button>
 
-            <a href="regioes.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">🌎</span>
-                <div class="card-info">
-                    <span class="card-codigo">G2</span>
-                    <span class="card-titulo">Votos por Região</span>
-                </div>
-            </a>
+        <button type="button" class="tab-btn" data-tab="geral" role="tab" aria-selected="false">
+            <span>📋 Geral</span>
+            <span class="tab-badge">6</span>
+        </button>
 
-            <a href="regioes_candidatos.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">🌎</span>
-                <div class="card-info">
-                    <span class="card-codigo">G3</span>
-                    <span class="card-titulo">Votos 2 Cand. por Regiões</span>
-                </div>
-            </a>
+        <button type="button" class="tab-btn" data-tab="zonas" role="tab" aria-selected="false">
+            <span>🗳️ Cadastro de Zonas</span>
+            <span class="tab-badge">5</span>
+        </button>
 
-            <a href="comparar_colunas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">📊</span>
-                <div class="card-info">
-                    <span class="card-codigo">G4</span>
-                    <span class="card-titulo">Votos 3 Candidatos</span>
-                </div>
-            </a>            
+        <button type="button" class="tab-btn" data-tab="secoes" role="tab" aria-selected="false">
+            <span>📋 Cadastro de Seções</span>
+            <span class="tab-badge">1</span>
+        </button>
 
-            <a href="mapa_municipios.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">📊</span>
-                <div class="card-info">
-                    <span class="card-codigo">G5</span>
-                    <span class="card-titulo">Votos Mapa por Município</span>
-                </div>
-            </a>
+        <?php if ($__mostrarAdmin): ?>
+        <button type="button" class="tab-btn <?= $__ehSuper ? 'tab-super' : '' ?>" data-tab="admin" role="tab" aria-selected="false">
+            <span>⚙ Admin</span>
+            <span class="tab-badge"><?= $__ehSuper ? '7' : '4' ?></span>
+        </button>
+        <?php endif; ?>
+    </nav>
 
-            <a href="mapa_calor_dois_v2.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">🔥</span>
-                <div class="card-info">
-                    <span class="card-codigo">G6</span>
-                    <span class="card-titulo">Mapa Comparativo 2 Candidatos</span>
-                </div>
-            </a>            
-        </div>
-    </section>
+    <!-- CONTEÚDO DAS ABAS -->
+    <div class="tabs-container">
 
-    <!-- GRUPO: EQUIPE -->
-    <section class="grupo-secao grupo-equipe">
-        <h2 class="grupo-titulo">👥 Coordenadores e Lideranças</h2>
-        <div class="cards-grid">
-            <a href="ranking_coordenadores.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">🏆</span>
-                <div class="card-info">
-                    <span class="card-codigo">E1</span>
-                    <span class="card-titulo">Relatório de Coordenadores</span>
-                </div>
-            </a>
-
-            <a href="ranking_liderancas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">🥇</span>
-                <div class="card-info">
-                    <span class="card-codigo">E2</span>
-                    <span class="card-titulo">Relatório de Lideranças</span>
-                </div>
-            </a>
-
-            <a href="mapa_calor_equipe.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">🗺️</span>
-                <div class="card-info">
-                    <span class="card-codigo">E3</span>
-                    <span class="card-titulo">Mapa de Calor da Equipe</span>
-                </div>
-            </a>
-
-            <a href="relatorio_desempenho.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">📊</span>
-                <div class="card-info">
-                    <span class="card-codigo">E4</span>
-                    <span class="card-titulo">Relatório de Desempenho</span>
-                </div>
-            </a>
-
-            <a href="cadastrar_coordenadores.php" target="_blank" rel="noopener noreferrer" class="menu-card card-cadastro">
-                <span class="card-icone">👔</span>
-                <div class="card-info">
-                    <span class="card-codigo">E5 · Cadastro</span>
-                    <span class="card-titulo">Cad. Coordenadores</span>
-                </div>
-            </a>
-
-            <a href="cadastrar_liderancas.php" target="_blank" rel="noopener noreferrer" class="menu-card card-cadastro">
-                <span class="card-icone">🤝</span>
-                <div class="card-info">
-                    <span class="card-codigo">E6 · Cadastro</span>
-                    <span class="card-titulo">Cad. Lideranças</span>
-                </div>
-            </a>
-
-            <a href="repasses_financeiros.php" target="_blank" rel="noopener noreferrer" class="menu-card card-financeiro">
-                <span class="card-icone">💰</span>
-                <div class="card-info">
-                    <span class="card-codigo">E7 · Financeiro</span>
-                    <span class="card-titulo">Repasses Financeiros</span>
-                </div>
-            </a>
-
-            <a href="relatorio_desempenho_fin.php" target="_blank" rel="noopener noreferrer" class="menu-card card-financeiro">
-                <span class="card-icone">📈</span>
-                <div class="card-info">
-                    <span class="card-codigo">E8 · Financeiro</span>
-                    <span class="card-titulo">Desempenho Financeiro</span>
-                </div>
-            </a>
-        </div>
-    </section>
-
-    <!-- GRUPO: ZONAS -->
-    <section class="grupo-secao grupo-zonas">
-        <h2 class="grupo-titulo">🗳️ Cadastro de Zonas</h2>
-        <div class="cards-grid">
-            <a href="zonas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">👁️</span>
-                <div class="card-info">
-                    <span class="card-codigo">Z1</span>
-                    <span class="card-titulo">Zonas com Mapa</span>
-                </div>
-            </a>
-
-            <a href="zonas_lista.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">👁️</span>
-                <div class="card-info">
-                    <span class="card-codigo">Z2</span>
-                    <span class="card-titulo">Zonas - Listagem</span>
-                </div>
-            </a>
-
-            <a href="zonas_bairros.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">👁️</span>
-                <div class="card-info">
-                    <span class="card-codigo">Z3</span>
-                    <span class="card-titulo">Consultar Votos Zonas/Bairros</span>
-                </div>
-            </a>
-
-            <a href="bairro_regiao_editor.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">👁️</span>
-                <div class="card-info">
-                    <span class="card-codigo">Z4</span>
-                    <span class="card-titulo">Editar Bairros/Região</span>
-                </div>
-            </a>
-
-            <a href="editar_zonas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">✏️</span>
-                <div class="card-info">
-                    <span class="card-codigo">Z5</span>
-                    <span class="card-titulo">Editar Zonas</span>
-                </div>
-            </a>
-        </div>
-    </section>
-
-    <!-- GRUPO: SEÇÕES -->
-    <section class="grupo-secao grupo-secoes">
-        <h2 class="grupo-titulo">📋 Cadastro de Seções</h2>
-        <div class="cards-grid">
-            <a href="municipio_zonas_secoes_list.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                <span class="card-icone">👁️</span>
-                <div class="card-info">
-                    <span class="card-codigo">S1</span>
-                    <span class="card-titulo">Consultar Votos por Zonas e Seções</span>
-                </div>
-            </a>
-        </div>
-    </section>
-
-    <!-- GRUPO: ADMIN -->
-    <?php if ($__mostrarAdmin): ?>
-    <section class="grupo-secao grupo-admin <?= $__ehSuper ? 'grupo-super' : '' ?>">
-        <h2 class="grupo-titulo">⚙ Admin</h2>
-        <div class="cards-grid">
-            <a href="usuarios.php" target="_blank" rel="noopener noreferrer"
-               class="menu-card <?= $__ehSuper ? 'admin-destaque' : '' ?>">
-                <span class="card-icone">👥</span>
-                <div class="card-info">
-                    <span class="card-codigo">Admin</span>
-                    <span class="card-titulo">Usuários</span>
-                </div>
-            </a>
-
-            <?php if ($__ehSuper): ?>
-                <a href="auditoria.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                    <span class="card-icone">📝</span>
+        <!-- ABA 1: EQUIPE -->
+        <section id="tab-equipe" class="tab-pane grupo-equipe active" role="tabpanel">
+            <div class="cards-grid">
+                <a href="ranking_coordenadores.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">🏆</span>
                     <div class="card-info">
-                        <span class="card-codigo">Superadmin</span>
-                        <span class="card-titulo">Log de Auditoria</span>
+                        <span class="card-codigo">C1</span>
+                        <span class="card-titulo">Relatório de Coordenadores</span>
                     </div>
                 </a>
 
-                <a href="backup.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                    <span class="card-icone">💾</span>
+                <a href="relatorio_liderancas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">🥇</span>
                     <div class="card-info">
-                        <span class="card-codigo">Superadmin</span>
-                        <span class="card-titulo">Backup do Banco</span>
+                        <span class="card-codigo">C2</span>
+                        <span class="card-titulo">Relatório de Lideranças</span>
                     </div>
                 </a>
 
-                <a href="configuracoes.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                    <span class="card-icone">⚙️</span>
+                <a href="ranking_liderancas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">🥇</span>
                     <div class="card-info">
-                        <span class="card-codigo">Superadmin</span>
-                        <span class="card-titulo">Configurações do Sistema</span>
+                        <span class="card-codigo">C3</span>
+                        <span class="card-titulo">Relatório de Grupos</span>
                     </div>
                 </a>
-            <?php endif; ?>
-        </div>
-    </section>
-    <?php endif; ?>
 
+                <a href="mapa_calor_equipe.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">🗺️</span>
+                    <div class="card-info">
+                        <span class="card-codigo">C4</span>
+                        <span class="card-titulo">Mapa de Calor da Equipe</span>
+                    </div>
+                </a>
+
+                <a href="relatorio_desempenho.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">📊</span>
+                    <div class="card-info">
+                        <span class="card-codigo">C5</span>
+                        <span class="card-titulo">Relatório de Desempenho</span>
+                    </div>
+                </a>
+            </div>
+
+            <!-- SUBSEÇÃO: CADASTROS -->
+            <div class="subsecao">
+                <h3 class="subsecao-titulo">📝 Cadastros</h3>
+                <div class="cards-grid">
+                    <a href="cadastrar_coordenadores.php" target="_blank" rel="noopener noreferrer" class="menu-card card-cadastro">
+                        <span class="card-icone">👔</span>
+                        <div class="card-info">
+                            <span class="card-codigo">CC1 · Cadastro</span>
+                            <span class="card-titulo">Cad. Coordenadores</span>
+                        </div>
+                    </a>
+
+                    <a href="cadastrar_liderancas.php" target="_blank" rel="noopener noreferrer" class="menu-card card-cadastro">
+                        <span class="card-icone">🤝</span>
+                        <div class="card-info">
+                            <span class="card-codigo">CL1 · Cadastro</span>
+                            <span class="card-titulo">Cad. Lideranças e Grupos</span>
+                        </div>
+                    </a>
+                </div>
+            </div>
+        </section>
+
+        <!-- ABA 2: GERAL -->
+        <section id="tab-geral" class="tab-pane grupo-geral" role="tabpanel">
+            <div class="cards-grid">
+                <a href="candidatos_campanhas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">🧑</span>
+                    <div class="card-info">
+                        <span class="card-codigo">G1</span>
+                        <span class="card-titulo">Listagem Geral</span>
+                    </div>
+                </a>
+
+                <a href="regioes.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">🌎</span>
+                    <div class="card-info">
+                        <span class="card-codigo">G2</span>
+                        <span class="card-titulo">Votos por Região</span>
+                    </div>
+                </a>
+
+                <a href="regioes_candidatos.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">🌎</span>
+                    <div class="card-info">
+                        <span class="card-codigo">G3</span>
+                        <span class="card-titulo">Votos 2 Cand. por Regiões</span>
+                    </div>
+                </a>
+
+                <a href="comparar_colunas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">📊</span>
+                    <div class="card-info">
+                        <span class="card-codigo">G4</span>
+                        <span class="card-titulo">Votos 3 Candidatos</span>
+                    </div>
+                </a>
+
+                <a href="mapa_municipios.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">📊</span>
+                    <div class="card-info">
+                        <span class="card-codigo">G5</span>
+                        <span class="card-titulo">Votos Mapa por Município</span>
+                    </div>
+                </a>
+
+                <a href="mapa_calor_dois_v2.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">🔥</span>
+                    <div class="card-info">
+                        <span class="card-codigo">G6</span>
+                        <span class="card-titulo">Mapa Comparativo 2 Candidatos</span>
+                    </div>
+                </a>
+            </div>
+        </section>
+
+        <!-- ABA 3: ZONAS -->
+        <section id="tab-zonas" class="tab-pane grupo-zonas" role="tabpanel">
+            <div class="cards-grid">
+                <a href="zonas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">👁️</span>
+                    <div class="card-info">
+                        <span class="card-codigo">Z1</span>
+                        <span class="card-titulo">Zonas com Mapa</span>
+                    </div>
+                </a>
+
+                <a href="zonas_lista.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">👁️</span>
+                    <div class="card-info">
+                        <span class="card-codigo">Z2</span>
+                        <span class="card-titulo">Zonas - Listagem</span>
+                    </div>
+                </a>
+
+                <a href="zonas_bairros.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">👁️</span>
+                    <div class="card-info">
+                        <span class="card-codigo">Z3</span>
+                        <span class="card-titulo">Consultar Votos Zonas/Bairros</span>
+                    </div>
+                </a>
+
+                <a href="bairro_regiao_editor.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">👁️</span>
+                    <div class="card-info">
+                        <span class="card-codigo">Z4</span>
+                        <span class="card-titulo">Editar Bairros/Região</span>
+                    </div>
+                </a>
+
+                <a href="editar_zonas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">✏️</span>
+                    <div class="card-info">
+                        <span class="card-codigo">Z5</span>
+                        <span class="card-titulo">Editar Zonas</span>
+                    </div>
+                </a>
+            </div>
+        </section>
+
+        <!-- ABA 4: SEÇÕES -->
+        <section id="tab-secoes" class="tab-pane grupo-secoes" role="tabpanel">
+            <div class="cards-grid">
+                <a href="municipio_zonas_secoes_list.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">👁️</span>
+                    <div class="card-info">
+                        <span class="card-codigo">S1</span>
+                        <span class="card-titulo">Consultar Votos por Zonas e Seções</span>
+                    </div>
+                </a>
+            </div>
+        </section>
+
+        <!-- ABA 5: ADMIN -->
+        <?php if ($__mostrarAdmin): ?>
+        <section id="tab-admin" class="tab-pane grupo-admin <?= $__ehSuper ? 'grupo-super' : '' ?>" role="tabpanel">
+            <div class="cards-grid">
+                <a href="usuarios.php" target="_blank" rel="noopener noreferrer"
+                   class="menu-card <?= $__ehSuper ? 'admin-destaque' : '' ?>">
+                    <span class="card-icone">👥</span>
+                    <div class="card-info">
+                        <span class="card-codigo">Admin</span>
+                        <span class="card-titulo">Usuários</span>
+                    </div>
+                </a>
+
+                <a href="limpar_equipe.php" target="_blank" rel="noopener noreferrer"
+                   class="menu-card <?= $__ehSuper ? 'admin-destaque' : '' ?>">
+                    <span class="card-icone">🗑️</span>
+                    <div class="card-info">
+                        <span class="card-codigo">Admin</span>
+                        <span class="card-titulo">Excluir Equipe</span>
+                    </div>
+                </a>
+
+                <?php if ($__ehSuper): ?>
+                    <a href="auditoria.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                        <span class="card-icone">📝</span>
+                        <div class="card-info">
+                            <span class="card-codigo">Superadmin</span>
+                            <span class="card-titulo">Log de Auditoria</span>
+                        </div>
+                    </a>
+
+                    <a href="backup.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                        <span class="card-icone">💾</span>
+                        <div class="card-info">
+                            <span class="card-codigo">Superadmin</span>
+                            <span class="card-titulo">Backup do Banco</span>
+                        </div>
+                    </a>
+
+                    <a href="configuracoes.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                        <span class="card-icone">⚙️</span>
+                        <div class="card-info">
+                            <span class="card-codigo">Superadmin</span>
+                            <span class="card-titulo">Configurações do Sistema</span>
+                        </div>
+                    </a>
+                <?php endif; ?>
+            </div>
+
+            <!-- SUBSEÇÃO: FINANCEIRO -->
+            <div class="subsecao subsecao-financeiro">
+                <h3 class="subsecao-titulo">💰 Financeiro</h3>
+                <div class="cards-grid">
+                    <a href="repasses_financeiros.php" target="_blank" rel="noopener noreferrer" class="menu-card card-financeiro">
+                        <span class="card-icone">💰</span>
+                        <div class="card-info">
+                            <span class="card-codigo">F1 · Financeiro</span>
+                            <span class="card-titulo">Repasses Financeiros</span>
+                        </div>
+                    </a>
+
+
+                    <a href="pagamentos_equipe.php" target="_blank" rel="noopener noreferrer" class="menu-card card-financeiro">
+                        <span class="card-icone">📈</span>
+                        <div class="card-info">
+                            <span class="card-codigo">F2 · Financeiro</span>
+                            <span class="card-titulo">Financeiro Equipes</span>
+                        </div>
+                    </a>
+
+
+                    <a href="relatorio_desempenho_fin.php" target="_blank" rel="noopener noreferrer" class="menu-card card-financeiro">
+                        <span class="card-icone">📈</span>
+                        <div class="card-info">
+                            <span class="card-codigo">F3 · Financeiro</span>
+                            <span class="card-titulo">Desempenho Financeiro</span>
+                        </div>
+                    </a>
+
+
+                    
+                </div>
+            </div>
+        </section>
+        <?php endif; ?>
+
+    </div>
 </main>
 
 <footer class="rodape">
@@ -693,6 +862,49 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
     &middot;
     <span class="direitos">Todos os direitos reservados.</span>
 </footer>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const botoes = document.querySelectorAll('.tab-btn');
+    const paineis = document.querySelectorAll('.tab-pane');
+    const STORAGE_KEY = 'eleicoes_pe_aba_ativa';
+
+    function ativarAba(nomeAba) {
+        const botaoAlvo = document.querySelector(`.tab-btn[data-tab="${nomeAba}"]`);
+        const painelAlvo = document.getElementById(`tab-${nomeAba}`);
+
+        if (!botaoAlvo || !painelAlvo) return;
+
+        botoes.forEach(btn => {
+            btn.classList.remove('active');
+            btn.setAttribute('aria-selected', 'false');
+        });
+        paineis.forEach(pane => pane.classList.remove('active'));
+
+        botaoAlvo.classList.add('active');
+        botaoAlvo.setAttribute('aria-selected', 'true');
+        painelAlvo.classList.add('active');
+
+        try {
+            localStorage.setItem(STORAGE_KEY, nomeAba);
+        } catch (e) {}
+    }
+
+    botoes.forEach(btn => {
+        btn.addEventListener('click', function () {
+            ativarAba(this.dataset.tab);
+        });
+    });
+
+    // Restaura a última aba visitada (se existir na tela atual)
+    try {
+        const salva = localStorage.getItem(STORAGE_KEY);
+        if (salva) {
+            ativarAba(salva);
+        }
+    } catch (e) {}
+});
+</script>
 
 </body>
 </html>

@@ -1,6 +1,9 @@
 <?php
 // ------------------------------------------------------------
 // mapa_calor_equipe.php
+// Mapa de Calor com cores individuais por Coordenador e Liderança,
+// alternância entre "Por Pessoa / Equipe" e "Por Papel" e
+// opção para exibir/ocultar a legenda.
 // ------------------------------------------------------------
 require_once __DIR__ . '/conn_eleicoes.php';
 require_once __DIR__ . '/auth.php';
@@ -87,7 +90,6 @@ $temCoordSecao = false;
 try { $pdo->query("SELECT 1 FROM lider_secao LIMIT 1");       $temLiderSecao = true; } catch (Exception $e) {}
 try { $pdo->query("SELECT 1 FROM coordenador_secao LIMIT 1"); $temCoordSecao = true; } catch (Exception $e) {}
 
-// Valida colunas mínimas de coordenador_secao
 if ($temCoordSecao) {
     try {
         $colsCS = [];
@@ -283,7 +285,7 @@ $linhasEquipe = [];
 if ($coordenadoresPermitidos && $mostrarMapa) {
 
     // ---------- 1) SEÇÕES VIA LIDERANÇA ----------
-    $secoesLideranca = []; // coord_id => [zona|secao => row]
+    $secoesLideranca = [];
     if ($temLiderSecao) {
         $sql = "
             SELECT
@@ -342,8 +344,7 @@ if ($coordenadoresPermitidos && $mostrarMapa) {
     }
 
     // ---------- 2) SEÇÕES DIRETAS DO COORDENADOR ----------
-    $secoesCoordDiretas = []; // coord_id => [zona|secao => row]
-    // Só carrega quando NÃO estamos filtrando por uma liderança específica
+    $secoesCoordDiretas = [];
     if ($temCoordSecao && $liderId === 0) {
         $sql = "
             SELECT
@@ -404,7 +405,6 @@ if ($coordenadoresPermitidos && $mostrarMapa) {
     }
     foreach ($secoesCoordDiretas as $cid => $secoes) {
         foreach ($secoes as $chave => $row) {
-            // Se a mesma seção já veio via liderança no mesmo coordenador, pula
             if (isset($secoesLideranca[$cid][$chave])) continue;
             $linhasEquipe[] = $row;
         }
@@ -412,9 +412,41 @@ if ($coordenadoresPermitidos && $mostrarMapa) {
 }
 
 // ============================================================
-// GRUPOS + PONTOS POR ZONA
+// PALETA DE CORES POR PESSOA (COORDENADORES E LIDERANÇAS)
+// ============================================================
+$PALETA_CORES = [
+    '#2563eb', // Azul Royal
+    '#ea580c', // Laranja Intenso
+    '#7c3aed', // Roxo / Violeta
+    '#db2777', // Magenta / Pink
+    '#15803d', // Verde Esmeralda Escuro
+    '#0e7490', // Ciano / Petróleo
+    '#dc2626', // Vermelho Carmim
+    '#b45309', // Âmbar / Mostarda
+    '#4338ca', // Índigo
+    '#047857', // Verde Floresta
+    '#9333ea', // Púrpura
+    '#be123c', // Vinho / Rubi
+    '#0369a1', // Azul Oceano
+    '#c2410c', // Terracota
+    '#4d7c0f', // Verde Oliva
+    '#6d28d9', // Violeta Profundo
+];
+
+function gerarCorPessoa(int $indice, array $paleta): string {
+    $total = count($paleta);
+    if ($indice < $total) {
+        return $paleta[$indice];
+    }
+    $hue = ($indice * 137.508) % 360;
+    return sprintf('hsl(%.0f, 75%%, 42%%)', $hue);
+}
+
+// ============================================================
+// GRUPOS HIERÁRQUICOS (COORDENADOR -> SUBGRUPOS DE LIDERANÇAS) + PONTOS
 // ============================================================
 $grupos             = [];
+$pessoasUnicas      = [];
 $pontosPorZona      = [];
 $maxVotosGrupo      = 0;
 $secoesSemCoord     = 0;
@@ -423,7 +455,7 @@ $totalSecoesMapa    = 0;
 $totalSecoesCoord   = 0;
 $totalSecoesLider   = 0;
 
-$secoesJaContadas = []; // evita dupla contagem no total global
+$secoesJaContadas = [];
 
 $nomeCandidato = '';
 foreach ($listaCandidatos as $cc) {
@@ -437,45 +469,79 @@ foreach ($linhasEquipe as $row) {
              && !($lat === 0.0 && $lng === 0.0);
     if (!$temCoord) { $secoesSemCoord++; continue; }
 
-    $chave = $row['numeroZona'] . '|' . $row['numeroSecao'];
-    $votos = $votosPorSecao[$chave] ?? 0;
-    $zona  = (int)$row['numeroZona'];
-
+    $chave     = $row['numeroZona'] . '|' . $row['numeroSecao'];
+    $votos     = $votosPorSecao[$chave] ?? 0;
+    $zona      = (int)$row['numeroZona'];
     $tipoSecao = $row['tipo_secao'] ?? 'lideranca';
+    $cid       = (int)$row['coordenador_id'];
+    $lid       = (int)($row['lider_id'] ?? 0);
 
-    // Agrupamento
-    if ($liderId > 0) {
-        $grupoId   = 'L' . $row['lider_id'];
-        $grupoNome = $row['lider_nome'];
-        $grupoTipo = 'lideranca';
+    if ($tipoSecao === 'lideranca' && $lid > 0) {
+        $pessoaKey  = 'L_' . $lid;
+        $pessoaNome = $row['lider_nome'];
+        $pessoaTipo = 'lideranca';
     } else {
-        $grupoId   = 'C' . $row['coordenador_id'];
-        $grupoNome = $row['coordenador_nome'];
-        $grupoTipo = 'coordenador';
+        $pessoaKey  = 'C_' . $cid;
+        $pessoaNome = $row['coordenador_nome'];
+        $pessoaTipo = 'coordenador';
     }
 
+    if (!isset($pessoasUnicas[$pessoaKey])) {
+        $pessoasUnicas[$pessoaKey] = [
+            'key'        => $pessoaKey,
+            'nome'       => $pessoaNome,
+            'tipo'       => $pessoaTipo,
+            'coord_id'   => $cid,
+            'coord_nome' => $row['coordenador_nome'],
+            'cor'        => '',
+            'secoes'     => 0,
+            'votos'      => 0,
+        ];
+    }
+    $pessoasUnicas[$pessoaKey]['secoes']++;
+    $pessoasUnicas[$pessoaKey]['votos'] += $votos;
+
+    $grupoId = 'C' . $cid;
     if (!isset($grupos[$grupoId])) {
         $grupos[$grupoId] = [
-            'id'       => $grupoId,
-            'nome'     => $grupoNome,
-            'tipo'     => $grupoTipo,
-            'candidato'=> $nomeCandidato,
-            'pontos'   => [],
+            'id'         => $grupoId,
+            'coord_id'   => $cid,
+            'nome'       => $row['coordenador_nome'],
+            'candidato'  => $nomeCandidato,
+            'cor_coord'  => '',
+            'liderancas' => [],
+            'pontos'     => [],
         ];
     }
 
+    if ($pessoaTipo === 'lideranca' && !isset($grupos[$grupoId]['liderancas'][$pessoaKey])) {
+        $grupos[$grupoId]['liderancas'][$pessoaKey] = [
+            'key'    => $pessoaKey,
+            'nome'   => $pessoaNome,
+            'cor'    => '',
+            'secoes' => 0,
+            'votos'  => 0,
+        ];
+    }
+    if ($pessoaTipo === 'lideranca') {
+        $grupos[$grupoId]['liderancas'][$pessoaKey]['secoes']++;
+        $grupos[$grupoId]['liderancas'][$pessoaKey]['votos'] += $votos;
+    }
+
     $ponto = [
-        'lat'       => $lat,
-        'lng'       => $lng,
-        'votos'     => $votos,
-        'zona'      => $zona,
-        'secao'     => (int)$row['numeroSecao'],
-        'municipio' => $row['nomeMunicipio'] ?? '',
-        'local'     => $row['nomeLocal']     ?? '',
-        'coord'     => $row['coordenador_nome'],
-        'lider'     => $row['lider_nome']    ?? '',
-        'candidato' => $nomeCandidato,
-        'tipo'      => $tipoSecao,
+        'lat'        => $lat,
+        'lng'        => $lng,
+        'votos'      => $votos,
+        'zona'       => $zona,
+        'secao'      => (int)$row['numeroSecao'],
+        'municipio'  => $row['nomeMunicipio'] ?? '',
+        'local'      => $row['nomeLocal']     ?? '',
+        'coord'      => $row['coordenador_nome'],
+        'lider'      => $row['lider_nome']    ?? '',
+        'candidato'  => $nomeCandidato,
+        'tipo'       => $tipoSecao,
+        'pessoa_key' => $pessoaKey,
+        'pessoa_nome'=> $pessoaNome,
     ];
     $grupos[$grupoId]['pontos'][] = $ponto;
 
@@ -497,6 +563,28 @@ foreach ($linhasEquipe as $row) {
 
     if ($votos > $maxVotosGrupo) $maxVotosGrupo = $votos;
 }
+
+// Atribui cores únicas em ordem hierárquica
+$idxCor = 0;
+foreach ($grupos as &$g) {
+    $cKey = 'C_' . $g['coord_id'];
+    $corCoord = gerarCorPessoa($idxCor++, $PALETA_CORES);
+    $g['cor_coord'] = $corCoord;
+    if (isset($pessoasUnicas[$cKey])) {
+        $pessoasUnicas[$cKey]['cor'] = $corCoord;
+    }
+
+    foreach ($g['liderancas'] as $lKey => &$lInfo) {
+        $corLid = gerarCorPessoa($idxCor++, $PALETA_CORES);
+        $lInfo['cor'] = $corLid;
+        if (isset($pessoasUnicas[$lKey])) {
+            $pessoasUnicas[$lKey]['cor'] = $corLid;
+        }
+    }
+    unset($lInfo);
+    $g['liderancas'] = array_values($g['liderancas']);
+}
+unset($g);
 
 $grupos = array_values(array_filter($grupos, fn($g) => count($g['pontos']) > 0));
 
@@ -570,10 +658,10 @@ usort($zonasParaPoligono, fn($a, $b) => $a['zona'] <=> $b['zona']);
 
     .kpis { display:flex; gap:15px; flex-wrap:wrap; margin-bottom:20px; }
     .kpi { background:#fff; border-radius:8px; padding:14px 22px;
-        box-shadow:0 1px 3px rgba(0,0,0,.1); min-width:180px;
+        box-shadow:0 1px 3px rgba(0,0,0,.1); min-width:170px;
         border-left:5px solid #0069d9; }
     .kpi .rotulo { font-size:11px; text-transform:uppercase; color:#666; letter-spacing:1px; }
-    .kpi .valor  { font-size:26px; font-weight:bold; color:#0069d9; margin-top:2px; }
+    .kpi .valor  { font-size:24px; font-weight:bold; color:#0069d9; margin-top:2px; }
     .kpi .sub    { font-size:11px; color:#888; margin-top:2px; }
     .kpi.verde   { border-left-color:#28a745; } .kpi.verde .valor { color:#28a745; }
     .kpi.roxo    { border-left-color:#6f42c1; } .kpi.roxo .valor  { color:#6f42c1; }
@@ -649,42 +737,72 @@ usort($zonasParaPoligono, fn($a, $b) => $a['zona'] <=> $b['zona']);
         margin-bottom:10px;
     }
     .controles label { font-weight:bold; font-size:12px; }
-    .controles input[type=range] { width: 130px; vertical-align:middle; }
+    .controles select {
+        padding:4px 8px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px; font-weight:bold; color:#1e293b;
+    }
+    .controles input[type=range] { width: 120px; vertical-align:middle; }
     .controles .valor { font-family:monospace; color:#0069d9; font-weight:bold;
                         min-width: 34px; display:inline-block; }
     .controles .sep { border-left:1px solid #eee; padding-left:14px; }
 
     .legenda-grupos {
-        background:#fff; padding:10px 14px; border-radius:6px;
+        background:#fff; padding:12px 14px; border-radius:6px;
         box-shadow: 0 1px 2px rgba(0,0,0,.08);
-        display:flex; flex-wrap:wrap; gap:14px;
+        display:flex; flex-direction:column; gap:10px;
         font-size:13px; margin-bottom:10px;
     }
-    .legenda-grupos .item { display:flex; align-items:center; gap:8px; }
-    .legenda-grupos .cor {
-        width:16px; height:16px; border-radius:4px; display:inline-block;
-        border:1px solid rgba(0,0,0,.15);
+    .legenda-grupos.oculta {
+        display:none !important;
     }
-    .legenda-grupos .nome { font-weight:600; }
-    .legenda-grupos .qtd { font-size:11px; color:#888; }
-    .legenda-grupos .cand {
-        font-size:10.5px; background:#e7d9ff; color:#4a1d96;
-        padding:1px 6px; border-radius:8px; font-weight:bold;
+    .legenda-topo {
+        display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;
+        border-bottom:1px solid #eef2f6; padding-bottom:8px;
     }
-    .legenda-grupos .tipo-box {
-        display:inline-flex; align-items:center; gap:6px;
-        background:#f8f9fb; padding:4px 10px; border-radius:6px;
-        font-size:12.5px; font-weight:600;
+    .legenda-acoes {
+        display:flex; align-items:center; gap:6px; flex-wrap:wrap;
     }
-    .legenda-grupos .divisor {
-        flex-basis:100%; height:0; border-top:1px dashed #e3e6ec; margin-top:2px;
+    .legenda-acoes button {
+        background:#f1f5f9; border:1px solid #cbd5e1; color:#334155;
+        padding:3px 9px; border-radius:5px; font-size:11.5px; cursor:pointer; font-weight:bold;
     }
-    .legenda-grupos .grupo-item {
-        display:inline-flex; align-items:center; gap:6px;
-        background:#f8f9fb; padding:4px 10px; border-radius:6px;
-        font-size:12.5px; cursor:pointer;
+    .legenda-acoes button:hover { background:#e2e8f0; }
+    .legenda-acoes button.btn-ocultar-leg {
+        background:#fff1f2; border-color:#fecdd3; color:#be123c;
     }
-    .legenda-grupos .grupo-item:hover { background:#eef2fa; }
+    .legenda-acoes button.btn-ocultar-leg:hover { background:#ffe4e6; }
+
+    .equipes-grid {
+        display:flex; flex-wrap:wrap; gap:10px;
+    }
+    .equipe-card {
+        background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;
+        padding:8px 12px; min-width:240px; flex:1 1 280px;
+    }
+    .pessoa-row {
+        display:flex; align-items:center; gap:7px; padding:3px 4px; border-radius:5px;
+    }
+    .pessoa-row:hover { background:#eef2ff; }
+    .pessoa-row.sub-lider {
+        padding-left:20px; font-size:12.5px;
+    }
+    .sw-cor {
+        width:14px; height:14px; border-radius:50%; display:inline-block; flex-shrink:0;
+        border:2px solid #1e293b;
+    }
+    .sw-cor.lider {
+        border-radius:4px; border:1.5px solid #fff; box-shadow:0 0 0 1.5px #475569;
+    }
+    .pessoa-link {
+        cursor:pointer; font-weight:600; color:#1e293b; flex:1;
+    }
+    .pessoa-link:hover { text-decoration:underline; color:#0069d9; }
+    .pessoa-meta {
+        font-size:11px; color:#64748b; white-space:nowrap;
+    }
+    .papel-pill {
+        font-size:10px; padding:1px 6px; border-radius:8px; font-weight:bold;
+        background:#e2e8f0; color:#334155;
+    }
 
     .badges-filtros { margin-bottom:14px; }
     .badge-filtro {
@@ -778,11 +896,8 @@ usort($zonasParaPoligono, fn($a, $b) => $a['zona'] <=> $b['zona']);
 
 <h1>Mapa de Calor — Coordenadores e Lideranças</h1>
 <div class="subtitulo">
-    🔵 <strong>Seções do coordenador</strong> (diretas) ·
-    🟠 <strong>Seções da liderança</strong>.
-    Quando a mesma seção aparece nos dois, a <strong>liderança tem prioridade</strong>
-    (sem dupla contagem). O <strong>polígono azul</strong> marca a área da zona eleitoral.
-    Seções no formato <strong>#Zzona-Ssecao</strong>.
+    Cada <strong>Coordenador</strong> (círculo com borda escura) e cada <strong>Liderança</strong> (quadrado) recebe uma <strong>cor exclusiva</strong> para localizar a posição exata de cada pessoa no mapa.
+    Quando a mesma seção aparece nos dois, a <strong>liderança tem prioridade</strong> (sem dupla contagem).
 </div>
 
 <p class="info-detect">
@@ -929,9 +1044,9 @@ usort($zonasParaPoligono, fn($a, $b) => $a['zona'] <=> $b['zona']);
 
         <div class="passos">
             <b>Como usar:</b><br>
-            • 📅 Escolha um <b>ano</b><br>
-            • 🗳 Escolha um <b>candidato</b> (número da urna)<br>
-            • Opcional: filtre por <b>coordenador</b>, <b>liderança</b> ou <b>cargo</b><br>
+            - 📅 Escolha um <b>ano</b><br>
+            - 🗳 Escolha um <b>candidato</b> (número da urna)<br>
+            - Opcional: filtre por <b>coordenador</b>, <b>liderança</b> ou <b>cargo</b><br>
             <br>
             Depois clique em <b>Aplicar</b>.
         </div>
@@ -968,26 +1083,11 @@ usort($zonasParaPoligono, fn($a, $b) => $a['zona'] <=> $b['zona']);
         </div>
 
         <div class="kpi">
-            <div class="rotulo">
-                <?= $liderId > 0 ? 'Liderança'
-                    : ($coordId > 0 ? 'Coordenador' : 'Grupos no mapa') ?>
+            <div class="rotulo">Agentes no mapa</div>
+            <div class="valor" style="font-size:20px;">
+                <?= count($pessoasUnicas) ?> pessoa(s)
             </div>
-            <div class="valor" style="font-size:18px;">
-                <?php
-                if ($liderId > 0) {
-                    echo htmlspecialchars($grupos[0]['nome']);
-                } elseif ($coordId > 0) {
-                    foreach ($coordenadores as $c) {
-                        if ((int)$c['id'] === $coordId) {
-                            echo htmlspecialchars($c['nome']);
-                            break;
-                        }
-                    }
-                } else {
-                    echo count($grupos) . ' grupo(s)';
-                }
-                ?>
-            </div>
+            <div class="sub"><?= count($grupos) ?> equipe(s)</div>
         </div>
 
         <div class="kpi verde">
@@ -1005,13 +1105,13 @@ usort($zonasParaPoligono, fn($a, $b) => $a['zona'] <=> $b['zona']);
         </div>
 
         <div class="kpi azul">
-            <div class="rotulo">🔵 Seções do coordenador</div>
+            <div class="rotulo">Seções do coordenador</div>
             <div class="valor"><?= number_format($totalSecoesCoord, 0, ',', '.') ?></div>
             <div class="sub">diretas</div>
         </div>
 
         <div class="kpi laranja">
-            <div class="rotulo">🟠 Seções da liderança</div>
+            <div class="rotulo">Seções da liderança</div>
             <div class="valor"><?= number_format($totalSecoesLider, 0, ',', '.') ?></div>
             <div class="sub">via liderança</div>
         </div>
@@ -1028,9 +1128,17 @@ usort($zonasParaPoligono, fn($a, $b) => $a['zona'] <=> $b['zona']);
     </div>
 
     <div class="controles">
-        <label for="ctrlRaio">Intensidade:</label>
-        <input type="range" id="ctrlRaio" min="5" max="80" step="1" value="<?= (int)$raio ?>">
-        <span class="valor" id="ctrlRaioVal"><?= (int)$raio ?></span>
+        <label for="modoCor">Colorir por:</label>
+        <select id="modoCor">
+            <option value="pessoa" selected>🎨 Pessoa / Equipe (cores individuais)</option>
+            <option value="papel">🔵🟠 Papel (Coordenador x Liderança)</option>
+        </select>
+
+        <span class="sep">
+            <label for="ctrlRaio">Intensidade:</label>
+            <input type="range" id="ctrlRaio" min="5" max="80" step="1" value="<?= (int)$raio ?>">
+            <span class="valor" id="ctrlRaioVal"><?= (int)$raio ?></span>
+        </span>
 
         <label for="ctrlOpac">Opacidade:</label>
         <input type="range" id="ctrlOpac" min="0.1" max="1" step="0.05"
@@ -1039,7 +1147,13 @@ usort($zonasParaPoligono, fn($a, $b) => $a['zona'] <=> $b['zona']);
 
         <span class="sep">
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
-                <input type="checkbox" id="mostrarPontos"> mostrar seções
+                <input type="checkbox" id="mostrarLegenda" checked> mostrar legenda
+            </label>
+        </span>
+
+        <span>
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                <input type="checkbox" id="mostrarPontos" checked> mostrar seções
             </label>
         </span>
 
@@ -1051,60 +1165,75 @@ usort($zonasParaPoligono, fn($a, $b) => $a['zona'] <=> $b['zona']);
 
         <span>
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
-                <input type="checkbox" id="mostrarLabelsZona"> mostrar rótulos das zonas
+                <input type="checkbox" id="mostrarLabelsZona"> rótulos das zonas
             </label>
         </span>
     </div>
 
     <div class="legenda-grupos" id="legenda-grupos">
-        <div class="tipo-box">
-            <span class="cor" style="background:#4363d8;"></span>
-            🔵 Seção do coordenador (direta)
-        </div>
-        <div class="tipo-box">
-            <span class="cor" style="background:#f58231;"></span>
-            🟠 Seção da liderança
-        </div>
-
-        <div class="divisor"></div>
-
-        <?php foreach ($grupos as $g):
-            $qtdCoord = 0; $qtdLider = 0;
-            foreach ($g['pontos'] as $p) {
-                if (($p['tipo'] ?? 'lideranca') === 'coordenador') $qtdCoord++;
-                else $qtdLider++;
-            }
-        ?>
-            <div class="grupo-item" data-grupo="<?= htmlspecialchars($g['id']) ?>"
-                 title="Clique para enquadrar este grupo">
-                <span class="nome"><?= htmlspecialchars($g['nome']) ?></span>
-                <?php if ($g['candidato'] !== ''): ?>
-                    <span class="cand"><?= htmlspecialchars($g['candidato']) ?></span>
-                <?php endif; ?>
-                <span class="qtd">
-                    (<?= count($g['pontos']) ?> seç. ·
-                    <?= number_format(array_sum(array_column($g['pontos'], 'votos')), 0, ',', '.') ?> votos<?php
-                    if ($qtdCoord > 0 && $qtdLider > 0) echo " · 🔵{$qtdCoord} 🟠{$qtdLider}";
-                    elseif ($qtdCoord > 0) echo " · 🔵{$qtdCoord}";
-                    elseif ($qtdLider > 0) echo " · 🟠{$qtdLider}";
-                    ?>)
-                </span>
+        <div class="legenda-topo">
+            <div style="font-size:12.5px; color:#475569;">
+                <strong>Legenda por Coordenador e Liderança:</strong>
+                clique no <strong>nome</strong> para focar no mapa ou use a caixa para exibir/ocultar.
+                &nbsp;(<strong>●</strong> = Coordenador &nbsp;|&nbsp; <strong>■</strong> = Liderança)
             </div>
-        <?php endforeach; ?>
+            <div class="legenda-acoes">
+                <button type="button" id="btnMarcarTodos">Marcar todos</button>
+                <button type="button" id="btnDesmarcarTodos">Desmarcar todos</button>
+                <button type="button" id="btnOcultarLegenda" class="btn-ocultar-leg" title="Ocultar painel da legenda">Ocultar legenda ✕</button>
+            </div>
+        </div>
+
+        <div class="equipes-grid">
+            <?php foreach ($grupos as $g):
+                $cKey       = 'C_' . $g['coord_id'];
+                $infoCoordP = $pessoasUnicas[$cKey] ?? ['secoes' => 0, 'votos' => 0, 'cor' => $g['cor_coord']];
+            ?>
+                <div class="equipe-card">
+                    <!-- Linha do Coordenador -->
+                    <div class="pessoa-row">
+                        <input type="checkbox" class="chk-pessoa" value="<?= htmlspecialchars($cKey) ?>" checked>
+                        <span class="sw-cor" style="background:<?= htmlspecialchars($g['cor_coord']) ?>;"></span>
+                        <span class="pessoa-link" data-pessoa="<?= htmlspecialchars($cKey) ?>" title="Enquadrar seções de <?= htmlspecialchars($g['nome']) ?>">
+                            👔 <?= htmlspecialchars($g['nome']) ?>
+                        </span>
+                        <span class="papel-pill">Coord.</span>
+                        <span class="pessoa-meta">
+                            <?= (int)$infoCoordP['secoes'] ?> seç. · <?= number_format((int)$infoCoordP['votos'], 0, ',', '.') ?> v.
+                        </span>
+                    </div>
+
+                    <!-- Linhas das Lideranças vinculadas -->
+                    <?php foreach ($g['liderancas'] as $lidItem): ?>
+                        <div class="pessoa-row sub-lider">
+                            <input type="checkbox" class="chk-pessoa" value="<?= htmlspecialchars($lidItem['key']) ?>" checked>
+                            <span style="color:#94a3b8; font-weight:bold;">↳</span>
+                            <span class="sw-cor lider" style="background:<?= htmlspecialchars($lidItem['cor']) ?>;"></span>
+                            <span class="pessoa-link" data-pessoa="<?= htmlspecialchars($lidItem['key']) ?>" title="Enquadrar seções de <?= htmlspecialchars($lidItem['nome']) ?>">
+                                <?= htmlspecialchars($lidItem['nome']) ?>
+                            </span>
+                            <span class="pessoa-meta">
+                                <?= (int)$lidItem['secoes'] ?> seç. · <?= number_format((int)$lidItem['votos'], 0, ',', '.') ?> v.
+                            </span>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endforeach; ?>
+        </div>
     </div>
 
     <div id="mapa"></div>
 
     <script>
-        const GRUPOS  = <?= json_encode($grupos, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
-        const ZONAS   = <?= json_encode($zonasParaPoligono, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
-        const MAX_VOTOS    = <?= (int)$maxVotosGrupo ?>;
-        const RAIO_INICIAL = <?= (int)$raio ?>;
-        const OPAC_INICIAL = <?= json_encode((float)$opacidade) ?>;
+        const GRUPOS         = <?= json_encode($grupos, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+        const PESSOAS_UNICAS = <?= json_encode($pessoasUnicas, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+        const ZONAS          = <?= json_encode($zonasParaPoligono, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+        const MAX_VOTOS      = <?= (int)$maxVotosGrupo ?>;
+        const RAIO_INICIAL   = <?= (int)$raio ?>;
+        const OPAC_INICIAL   = <?= json_encode((float)$opacidade) ?>;
 
-        // Paletas fixas: coordenador = azul · liderança = laranja
-        const COR_COORD = { base:'#4363d8', leve:'#e0e7ff', medio:'#8fa3f0', forte:'#1a2f8a' };
-        const COR_LIDER = { base:'#f58231', leve:'#fff0e0', medio:'#fcc088', forte:'#a04a00' };
+        const COR_PAPEL_COORD = '#2563eb';
+        const COR_PAPEL_LIDER = '#ea580c';
 
         (function () {
             function formatNum(n) { return Number(n).toLocaleString('pt-BR'); }
@@ -1120,24 +1249,16 @@ usort($zonasParaPoligono, fn($a, $b) => $a['zona'] <=> $b['zona']);
             }
             function convexHull(points) {
                 if (points.length < 3) return points.slice();
-                const pts = points.slice().sort((a, b) =>
-                    a.lat - b.lat || a.lng - b.lng
-                );
+                const pts = points.slice().sort((a, b) => a.lat - b.lat || a.lng - b.lng);
                 const lower = [];
                 for (const p of pts) {
-                    while (lower.length >= 2 &&
-                           cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
-                        lower.pop();
-                    }
+                    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
                     lower.push(p);
                 }
                 const upper = [];
                 for (let i = pts.length - 1; i >= 0; i--) {
                     const p = pts[i];
-                    while (upper.length >= 2 &&
-                           cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
-                        upper.pop();
-                    }
+                    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
                     upper.push(p);
                 }
                 lower.pop(); upper.pop();
@@ -1149,8 +1270,7 @@ usort($zonasParaPoligono, fn($a, $b) => $a['zona'] <=> $b['zona']);
                 return { lat: lat / points.length, lng: lng / points.length };
             }
 
-            const mapa = L.map('mapa', { scrollWheelZoom: true })
-                           .setView([-8.05, -34.9], 8);
+            const mapa = L.map('mapa', { scrollWheelZoom: true }).setView([-8.05, -34.9], 8);
 
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
                 maxZoom: 19,
@@ -1159,21 +1279,22 @@ usort($zonasParaPoligono, fn($a, $b) => $a['zona'] <=> $b['zona']);
 
             if (!GRUPOS.length) return;
 
-            // Evita sobreposição exata de pontos idênticos (mesmo local+seção)
-            GRUPOS.forEach(g => {
-                const gruposCoord = {};
-                g.pontos.forEach(p => {
-                    const key = p.lat.toFixed(5) + ',' + p.lng.toFixed(5);
-                    (gruposCoord[key] = gruposCoord[key] || []).push(p);
-                });
-                Object.values(gruposCoord).forEach(arr => {
-                    if (arr.length < 2) return;
-                    const r = 0.0004 + 0.00015 * Math.min(arr.length, 12);
-                    arr.forEach((p, i) => {
-                        const ang = (2 * Math.PI * i) / arr.length;
-                        p.lat += r * Math.cos(ang);
-                        p.lng += r * Math.sin(ang);
-                    });
+            // Dispersão leve quando duas seções compartilham exatamente a mesma coordenada
+            const todosPontos = [];
+            GRUPOS.forEach(g => g.pontos.forEach(p => todosPontos.push(p)));
+
+            const gruposCoord = {};
+            todosPontos.forEach(p => {
+                const key = p.lat.toFixed(5) + ',' + p.lng.toFixed(5);
+                (gruposCoord[key] = gruposCoord[key] || []).push(p);
+            });
+            Object.values(gruposCoord).forEach(arr => {
+                if (arr.length < 2) return;
+                const r = 0.00045 + 0.00015 * Math.min(arr.length, 12);
+                arr.forEach((p, i) => {
+                    const ang = (2 * Math.PI * i) / arr.length;
+                    p.lat += r * Math.cos(ang);
+                    p.lng += r * Math.sin(ang);
                 });
             });
 
@@ -1190,141 +1311,195 @@ usort($zonasParaPoligono, fn($a, $b) => $a['zona'] <=> $b['zona']);
                 const latlngs = hull.map(p => [p.lat, p.lng]);
 
                 const poligono = L.polygon(latlngs, {
-                    color: '#003a7a', weight: 2.5, opacity: 0.9,
-                    fill: true, fillColor: '#4d94ff', fillOpacity: 0.12,
+                    color: '#003a7a', weight: 2, opacity: 0.85,
+                    fill: true, fillColor: '#4d94ff', fillOpacity: 0.08,
                     smoothFactor: 1, interactive: true,
                 }).addTo(camadaZonas);
 
                 poligono.bindPopup(`
                     <div style="min-width:200px;">
-                        <div style="font-weight:bold;color:#003a7a;font-size:14px;">
-                            Área da Zona ${z.zona}
-                        </div>
-                        <div style="font-size:11px;color:#888;margin-top:2px;">
-                            polígono traçado pelos locais de votação
-                        </div>
+                        <div style="font-weight:bold;color:#003a7a;font-size:14px;">Área da Zona ${z.zona}</div>
                         <hr style="border:none;border-top:1px solid #eee;margin:6px 0;">
                         <div><b>${formatNum(z.secoes)}</b> seções com coordenada</div>
-                        <div style="font-size:12px;color:#555;">
-                            ${formatNum(z.votos)} votos
-                        </div>
+                        <div style="font-size:12px;color:#555;">${formatNum(z.votos)} votos</div>
                     </div>
                 `);
-                poligono.bindTooltip(
-                    'Zona ' + z.zona + ' — ' + formatNum(z.secoes) + ' seç.',
-                    { sticky: true }
-                );
+                poligono.bindTooltip('Zona ' + z.zona + ' — ' + formatNum(z.secoes) + ' seç.', { sticky: true });
 
                 const c = centroide(hull);
                 const icon = L.divIcon({
                     className: 'zona-label',
-                    html: `<div class="caixa">
-                              Zona ${z.zona}
-                              <span class="sub">${formatNum(z.votos)} votos</span>
-                           </div>`,
+                    html: `<div class="caixa">Zona ${z.zona}<span class="sub">${formatNum(z.votos)} votos</span></div>`,
                     iconSize: [110, 40],
                     iconAnchor: [55, 20],
                 });
-                L.marker([c.lat, c.lng], {
-                    icon, interactive: false, keyboard: false,
-                }).addTo(camadaLabels);
+                L.marker([c.lat, c.lng], { icon, interactive: false, keyboard: false }).addTo(camadaLabels);
             });
 
             if (bounds.isValid()) {
                 mapa.fitBounds(bounds, { padding: [40, 40], maxZoom: 13 });
             }
 
-            // ---------- SEPARA PONTOS POR TIPO ----------
-            const dadosCoord = [];
-            const dadosLider = [];
+            // ---------- CAMADAS DE CALOR E MARCADORES POR PESSOA ----------
+            const camadaCalor      = L.layerGroup().addTo(mapa);
+            const camadaMarcadores = L.layerGroup().addTo(mapa);
 
-            GRUPOS.forEach(g => {
-                g.pontos.forEach(p => {
-                    const peso = MAX_VOTOS > 0 ? (p.votos / MAX_VOTOS) : 0;
-                    if (p.tipo === 'coordenador') dadosCoord.push([p.lat, p.lng, peso]);
-                    else                          dadosLider.push([p.lat, p.lng, peso]);
-                });
+            let heatLayersAtivas = [];
+            const pontosPorPessoa = {};
+            todosPontos.forEach(p => {
+                (pontosPorPessoa[p.pessoa_key] = pontosPorPessoa[p.pessoa_key] || []).push(p);
             });
 
-            const heatLayers = [];
-
-            if (dadosCoord.length) {
-                heatLayers.push(L.heatLayer(dadosCoord, {
-                    radius: RAIO_INICIAL,
-                    blur: Math.round(RAIO_INICIAL * 0.8),
-                    maxZoom: 17, minOpacity: 0.3, opacity: OPAC_INICIAL,
-                    gradient: { 0.0: COR_COORD.leve, 0.4: COR_COORD.medio,
-                                0.75: COR_COORD.base, 1.0: COR_COORD.forte },
-                }).addTo(mapa));
-            }
-            if (dadosLider.length) {
-                heatLayers.push(L.heatLayer(dadosLider, {
-                    radius: RAIO_INICIAL,
-                    blur: Math.round(RAIO_INICIAL * 0.8),
-                    maxZoom: 17, minOpacity: 0.3, opacity: OPAC_INICIAL,
-                    gradient: { 0.0: COR_LIDER.leve, 0.4: COR_LIDER.medio,
-                                0.75: COR_LIDER.base, 1.0: COR_LIDER.forte },
-                }).addTo(mapa));
+            function getPessoasAtivasSet() {
+                const set = new Set();
+                document.querySelectorAll('.chk-pessoa:checked').forEach(chk => set.add(chk.value));
+                return set;
             }
 
-            // ---------- MARCADORES (uma cor por tipo) ----------
-            const marcadores = [];
-            GRUPOS.forEach(g => {
-                g.pontos.forEach(p => {
-                    const ehLider = (p.tipo === 'lideranca');
-                    const cor = ehLider ? COR_LIDER : COR_COORD;
+            function renderizarCamadas() {
+                camadaCalor.clearLayers();
+                camadaMarcadores.clearLayers();
+                heatLayersAtivas = [];
 
-                    const raioPx = 4 + 8 * Math.sqrt(
-                        MAX_VOTOS > 0 ? (p.votos / MAX_VOTOS) : 0
-                    );
+                const modoCor       = document.getElementById('modoCor').value; // 'pessoa' | 'papel'
+                const mostrarPts    = document.getElementById('mostrarPontos').checked;
+                const r             = parseInt(document.getElementById('ctrlRaio').value, 10);
+                const o             = parseFloat(document.getElementById('ctrlOpac').value);
+                const b             = Math.round(r * 0.8);
+                const ativas        = getPessoasAtivasSet();
 
-                    const html = `
-                        <div style="min-width:230px;">
-                            <div><b>${fmtSecao(p.zona, p.secao)}</b></div>
-                            ${p.local ? '<div style="font-size:12px;color:#555;margin-top:3px;">' +
-                                         escapeHtml(p.local) + '</div>' : ''}
-                            ${p.municipio ? '<div style="font-size:12px;color:#888;">' +
-                                             escapeHtml(p.municipio) + '</div>' : ''}
-                            <hr style="border:none;border-top:1px solid #eee;margin:6px 0;">
-                            ${p.candidato ? '<div style="font-size:12px;margin-bottom:3px;">' +
-                                             '<span style="color:#4a1d96;">🗳</span> ' +
-                                             '<b style="color:#4a1d96;">' + escapeHtml(p.candidato) + '</b></div>' : ''}
-                            <div style="font-size:12px;">
-                                <span style="color:#4363d8;">👤</span>
-                                <b>${escapeHtml(p.coord)}</b>
-                            </div>
-                            ${p.lider ? '<div style="font-size:12px;">' +
-                                '<span style="color:#f58231;">🤝</span> ' +
-                                '<b>' + escapeHtml(p.lider) + '</b></div>' : ''}
-                            <div style="font-size:11px; margin-top:4px;">
-                                <span style="background:${cor.base}; color:#fff;
-                                             padding:1px 8px; border-radius:8px; font-weight:bold;">
-                                    ${ehLider ? '🟠 Liderança' : '🔵 Coordenador'}
-                                </span>
-                            </div>
-                            <div style="margin-top:6px;">
-                                <b>${formatNum(p.votos)}</b> votos
-                            </div>
-                        </div>`;
+                // 1) HEATMAPS
+                if (modoCor === 'papel') {
+                    const ptsCoord = [];
+                    const ptsLider = [];
+                    todosPontos.forEach(p => {
+                        if (!ativas.has(p.pessoa_key)) return;
+                        const peso = MAX_VOTOS > 0 ? Math.max(0.25, p.votos / MAX_VOTOS) : 0.5;
+                        if (p.tipo === 'coordenador') ptsCoord.push([p.lat, p.lng, peso]);
+                        else                          ptsLider.push([p.lat, p.lng, peso]);
+                    });
+                    if (ptsCoord.length) {
+                        const hlC = L.heatLayer(ptsCoord, {
+                            radius: r, blur: b, maxZoom: 17, minOpacity: 0.35, opacity: o,
+                            gradient: { 0.2: '#93c5fd', 0.6: '#2563eb', 1.0: '#1e3a8a' }
+                        }).addTo(camadaCalor);
+                        heatLayersAtivas.push(hlC);
+                    }
+                    if (ptsLider.length) {
+                        const hlL = L.heatLayer(ptsLider, {
+                            radius: r, blur: b, maxZoom: 17, minOpacity: 0.35, opacity: o,
+                            gradient: { 0.2: '#fdba74', 0.6: '#ea580c', 1.0: '#9a3412' }
+                        }).addTo(camadaCalor);
+                        heatLayersAtivas.push(hlL);
+                    }
+                } else {
+                    Object.keys(pontosPorPessoa).forEach(pKey => {
+                        if (!ativas.has(pKey)) return;
+                        const infoPessoa = PESSOAS_UNICAS[pKey];
+                        if (!infoPessoa) return;
+                        const cor = infoPessoa.cor;
 
-                    const marker = L.circleMarker([p.lat, p.lng], {
-                        radius: raioPx,
-                        color: cor.forte,
-                        weight: 1,
-                        fillColor: cor.base,
-                        fillOpacity: 0.45,
-                        opacity: 0,
-                    }).addTo(mapa);
+                        const pts = pontosPorPessoa[pKey].map(p => [
+                            p.lat,
+                            p.lng,
+                            MAX_VOTOS > 0 ? Math.max(0.35, p.votos / MAX_VOTOS) : 0.6
+                        ]);
 
-                    marker.bindPopup(html);
-                    marker.bindTooltip(
-                        '<span style="color:' + cor.forte + ';font-weight:bold;">' +
-                        (ehLider ? '🟠' : '🔵') + ' ' + fmtSecao(p.zona, p.secao) + '</span>' +
-                        ' — <span class="votos">' + formatNum(p.votos) + ' votos</span>',
-                        { sticky: true, className: 'tip-equipe', direction: 'top', offset: [0, -4] }
-                    );
-                    marcadores.push(marker);
-                });
+                        const hl = L.heatLayer(pts, {
+                            radius: r,
+                            blur: b,
+                            maxZoom: 17,
+                            minOpacity: 0.38,
+                            opacity: o,
+                            gradient: { 0.15: cor, 0.65: cor, 1.0: cor }
+                        }).addTo(camadaCalor);
+                        heatLayersAtivas.push(hl);
+                    });
+                }
+
+                // 2) MARCADORES INDIVIDUAIS DE SEÇÃO
+                if (mostrarPts) {
+                    todosPontos.forEach(p => {
+                        if (!ativas.has(p.pessoa_key)) return;
+
+                        const ehLider    = (p.tipo === 'lideranca');
+                        const infoPessoa = PESSOAS_UNICAS[p.pessoa_key] || {};
+                        const corPessoa  = (modoCor === 'papel')
+                            ? (ehLider ? COR_PAPEL_LIDER : COR_PAPEL_COORD)
+                            : (infoPessoa.cor || '#2563eb');
+
+                        const tam = Math.round(12 + 12 * Math.sqrt(MAX_VOTOS > 0 ? (p.votos / MAX_VOTOS) : 0.2));
+
+                        const estiloForma = ehLider
+                            ? `width:${tam}px;height:${tam}px;border-radius:4px;background:${corPessoa};border:2px solid #ffffff;box-shadow:0 1px 4px rgba(0,0,0,.55);`
+                            : `width:${tam + 2}px;height:${tam + 2}px;border-radius:50%;background:${corPessoa};border:2.5px solid #0f172a;box-shadow:0 1px 4px rgba(0,0,0,.55);`;
+
+                        const divIcon = L.divIcon({
+                            className: '',
+                            html: `<div style="${estiloForma}"></div>`,
+                            iconSize: [tam + 2, tam + 2],
+                            iconAnchor: [(tam + 2) / 2, (tam + 2) / 2],
+                        });
+
+                        const htmlPopup = `
+                            <div style="min-width:235px;">
+                                <div><b>${fmtSecao(p.zona, p.secao)}</b></div>
+                                ${p.local ? '<div style="font-size:12px;color:#555;margin-top:3px;">' + escapeHtml(p.local) + '</div>' : ''}
+                                ${p.municipio ? '<div style="font-size:12px;color:#888;">' + escapeHtml(p.municipio) + '</div>' : ''}
+                                <hr style="border:none;border-top:1px solid #eee;margin:6px 0;">
+                                ${p.candidato ? '<div style="font-size:12px;margin-bottom:3px;"><span style="color:#4a1d96;">🗳</span> <b style="color:#4a1d96;">' + escapeHtml(p.candidato) + '</b></div>' : ''}
+                                <div style="font-size:12px;">
+                                    <span>👔</span> Coordenador: <b>${escapeHtml(p.coord)}</b>
+                                </div>
+                                ${p.lider ? '<div style="font-size:12px;"><span>🤝</span> Liderança: <b>' + escapeHtml(p.lider) + '</b></div>' : ''}
+                                <div style="font-size:11px; margin-top:5px;">
+                                    <span style="background:${corPessoa}; color:#fff; padding:2px 9px; border-radius:8px; font-weight:bold;">
+                                        ${ehLider ? '■ Liderança: ' + escapeHtml(p.pessoa_nome) : '● Coordenador: ' + escapeHtml(p.pessoa_nome)}
+                                    </span>
+                                </div>
+                                <div style="margin-top:6px;">
+                                    <b>${formatNum(p.votos)}</b> votos
+                                </div>
+                            </div>`;
+
+                        const marker = L.marker([p.lat, p.lng], { icon: divIcon }).addTo(camadaMarcadores);
+                        marker.bindPopup(htmlPopup);
+                        marker.bindTooltip(
+                            `<span style="display:inline-block;width:9px;height:9px;border-radius:${ehLider ? '2px' : '50%'};background:${corPessoa};margin-right:4px;"></span>` +
+                            `<b>${escapeHtml(p.pessoa_nome)}</b> (${ehLider ? 'Liderança' : 'Coord.'})<br>` +
+                            `${fmtSecao(p.zona, p.secao)} — <b>${formatNum(p.votos)} votos</b>`,
+                            { sticky: true, className: 'tip-equipe', direction: 'top', offset: [0, -6] }
+                        );
+                    });
+                }
+            }
+
+            renderizarCamadas();
+
+            // ---------- EXIBIR / OCULTAR LEGENDA ----------
+            const legendaBox    = document.getElementById('legenda-grupos');
+            const chkLegenda    = document.getElementById('mostrarLegenda');
+            const btnOcultarLeg = document.getElementById('btnOcultarLegenda');
+            const STORAGE_KEY_LEG = 'mapa_calor_equipe_mostrar_legenda';
+
+            function definirVisibilidadeLegenda(visivel) {
+                if (!legendaBox) return;
+                legendaBox.classList.toggle('oculta', !visivel);
+                if (chkLegenda) chkLegenda.checked = visivel;
+                try { localStorage.setItem(STORAGE_KEY_LEG, visivel ? '1' : '0'); } catch (e) {}
+            }
+
+            try {
+                const salvo = localStorage.getItem(STORAGE_KEY_LEG);
+                if (salvo === '0') definirVisibilidadeLegenda(false);
+            } catch (e) {}
+
+            chkLegenda?.addEventListener('change', e => {
+                definirVisibilidadeLegenda(e.target.checked);
+            });
+
+            btnOcultarLeg?.addEventListener('click', () => {
+                definirVisibilidadeLegenda(false);
             });
 
             // ---------- CONTROLES ----------
@@ -1333,51 +1508,58 @@ usort($zonasParaPoligono, fn($a, $b) => $a['zona'] <=> $b['zona']);
             const rVal = document.getElementById('ctrlRaioVal');
             const oVal = document.getElementById('ctrlOpacVal');
 
-            function aplicarOpcoes() {
-                const r = parseInt(rEl.value, 10);
-                const o = parseFloat(oEl.value);
-                const b = Math.round(r * 0.8);
-                heatLayers.forEach(layer => {
-                    layer.setOptions({ radius: r, blur: b, opacity: o });
-                });
-            }
             rEl.addEventListener('input', () => {
                 rVal.textContent = rEl.value;
-                aplicarOpcoes();
+                renderizarCamadas();
             });
             oEl.addEventListener('input', () => {
                 oVal.textContent = parseFloat(oEl.value).toFixed(2);
-                aplicarOpcoes();
+                renderizarCamadas();
+            });
+            document.getElementById('modoCor').addEventListener('change', renderizarCamadas);
+            document.getElementById('mostrarPontos').addEventListener('change', renderizarCamadas);
+
+            document.getElementById('mostrarZonas').addEventListener('change', e => {
+                if (e.target.checked) mapa.addLayer(camadaZonas);
+                else                  mapa.removeLayer(camadaZonas);
             });
 
-            document.getElementById('mostrarPontos')
-                .addEventListener('change', e => {
-                    marcadores.forEach(m => {
-                        m.setStyle({ opacity: e.target.checked ? 1 : 0 });
-                    });
-                });
+            document.getElementById('mostrarLabelsZona').addEventListener('change', e => {
+                if (e.target.checked) mapa.addLayer(camadaLabels);
+                else                  mapa.removeLayer(camadaLabels);
+            });
 
-            document.getElementById('mostrarZonas')
-                .addEventListener('change', e => {
-                    if (e.target.checked) mapa.addLayer(camadaZonas);
-                    else                  mapa.removeLayer(camadaZonas);
-                });
+            // Checkboxes e botões da legenda
+            document.querySelectorAll('.chk-pessoa').forEach(chk => {
+                chk.addEventListener('change', renderizarCamadas);
+            });
 
-            document.getElementById('mostrarLabelsZona')
-                .addEventListener('change', e => {
-                    if (e.target.checked) mapa.addLayer(camadaLabels);
-                    else                  mapa.removeLayer(camadaLabels);
-                });
+            document.getElementById('btnMarcarTodos')?.addEventListener('click', () => {
+                document.querySelectorAll('.chk-pessoa').forEach(chk => { chk.checked = true; });
+                renderizarCamadas();
+            });
 
-            // Clique na legenda → enquadra o grupo
-            document.querySelectorAll('.legenda-grupos .grupo-item').forEach(el => {
+            document.getElementById('btnDesmarcarTodos')?.addEventListener('click', () => {
+                document.querySelectorAll('.chk-pessoa').forEach(chk => { chk.checked = false; });
+                renderizarCamadas();
+            });
+
+            // Clique no nome da pessoa na legenda → marca e enquadra no mapa
+            document.querySelectorAll('.pessoa-link').forEach(el => {
                 el.addEventListener('click', () => {
-                    const gid = el.dataset.grupo;
-                    const g = GRUPOS.find(x => x.id === gid);
-                    if (!g) return;
-                    const b = L.latLngBounds(g.pontos.map(p => [p.lat, p.lng]));
+                    const pKey = el.dataset.pessoa;
+                    const pts  = pontosPorPessoa[pKey];
+                    if (!pts || !pts.length) return;
+
+                    const chk = document.querySelector(`.chk-pessoa[value="${pKey}"]`);
+                    if (chk && !chk.checked) {
+                        chk.checked = true;
+                        renderizarCamadas();
+                    }
+
+                    const b = L.latLngBounds(pts.map(p => [p.lat, p.lng]));
                     if (b.isValid()) {
-                        mapa.fitBounds(b, { padding: [60, 60], maxZoom: 14 });
+                        mapa.fitBounds(b, { padding: [60, 60], maxZoom: 15 });
                     }
                 });
             });

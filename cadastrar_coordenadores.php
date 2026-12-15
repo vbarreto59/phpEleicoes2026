@@ -887,27 +887,7 @@ $totalPct = $totalVotosEsperados > 0
 
 <h1>Coordenadores</h1>
 
-<p class="info-col">
-    <code>ano_campanha</code>:
-    <?php if ($temAnoCampanhaCoord): ?><strong>ok</strong>
-    <?php else: ?><span class="aviso">NÃO EXISTE</span><?php endif; ?>
-    &nbsp;·&nbsp;
-    <code>numero_candidato</code>:
-    <?php if ($temNumeroCandidatoCoord): ?><strong>ok</strong>
-    <?php else: ?><span class="aviso">NÃO EXISTE</span><?php endif; ?>
-    &nbsp;·&nbsp;
-    <code>expectativa_votos</code>:
-    <?php if ($temExpectativaCoord): ?><strong>ok</strong>
-    <?php else: ?><span class="aviso">NÃO EXISTE</span><?php endif; ?>
-    &nbsp;·&nbsp;
-    <code>coordenador_municipio</code>:
-    <?php if ($temTabMunicipio): ?><strong>ok</strong>
-    <?php else: ?><span class="aviso">NÃO EXISTE</span><?php endif; ?>
-    &nbsp;·&nbsp;
-    <code>coordenador_secao</code>:
-    <?php if ($temTabCoordSecao): ?><strong>ok</strong>
-    <?php else: ?><span class="aviso">NÃO EXISTE</span><?php endif; ?>
-</p>
+
 
 <form method="get" action="cadastrar_coordenadores.php" class="form-filtros">
     <label for="ano">Ano:</label>
@@ -938,10 +918,7 @@ $totalPct = $totalVotosEsperados > 0
             <?= $filtroAno <= 0 ? 'disabled' : '' ?>>🔎 Consultar</button>
     <a href="cadastrar_coordenadores.php" class="btn-limpar-form">✖ Limpar</a>
 
-    <?php if ($mostrarLista): ?>
-        <a href="?ano=<?= (int)$filtroAno ?>&candidato=<?= (int)$filtroCandidato ?>&debug=1"
-           class="btn-debug" target="_blank">🐞 Debug SQL</a>
-    <?php endif; ?>
+
 </form>
 
 <?php if (!$mostrarLista): ?>

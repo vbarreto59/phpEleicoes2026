@@ -1,6 +1,8 @@
 <?php
 // ------------------------------------------------------------
 // relatorio_desempenho_fin.php
+// Acumula `coordenadores.valor_repassado`, `liderancas.valor_repassado`
+// e todos os lançamentos de `pagamentos_equipe` (Coordenador, Lideranças e Membros)
 // ------------------------------------------------------------
 require_once __DIR__ . '/conn_eleicoes.php';
 require_once __DIR__ . '/auth.php';
@@ -24,17 +26,52 @@ $__perfil = $__u['perfil'] ?? 'consulta';
 $__rotuloPerfil = function_exists('rotuloPerfil') ? rotuloPerfil($__perfil) : strtoupper($__perfil);
 
 // ============================================================
-// DETECTA COLUNAS NAS TABELAS (`valor_repassado`, `votos.numero`, `votos.nomeCandidatoResp`)
+// DETECTA TABELAS E COLUNAS NECESSÁRIAS (BLOCOS ISOLADOS)
 // ============================================================
-$colunaExiste       = false;
+$tabelaPagExiste    = false;
+$temTabelaMembros   = false;
+$temColRepasseCoord = false;
+$temColRepasseLider = false;
 $temColNumeroVotos  = false;
 $temColNomeCandResp = false;
 
 try {
-    $colsC = $pdo->query("SHOW COLUMNS FROM coordenadores LIKE 'valor_repassado'")->fetchAll();
-    $colsL = $pdo->query("SHOW COLUMNS FROM liderancas LIKE 'valor_repassado'")->fetchAll();
-    $colunaExiste = (count($colsC) > 0 && count($colsL) > 0);
+    $tabelaPagExiste = (bool)$pdo->query("SHOW TABLES LIKE " . $pdo->quote('pagamentos_equipe'))->fetchColumn();
+} catch (Exception $e) {
+    $tabelaPagExiste = false;
+}
 
+try {
+    $temTabelaMembros = (bool)$pdo->query("SHOW TABLES LIKE " . $pdo->quote('lideranca_membros'))->fetchColumn();
+} catch (Exception $e) {
+    $temTabelaMembros = false;
+}
+
+try {
+    $colsC = $pdo->query("SHOW COLUMNS FROM coordenadores")->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($colsC as $colReal) {
+        if (strcasecmp($colReal, 'valor_repassado') === 0) {
+            $temColRepasseCoord = true;
+            break;
+        }
+    }
+} catch (Exception $e) {
+    $temColRepasseCoord = false;
+}
+
+try {
+    $colsL = $pdo->query("SHOW COLUMNS FROM liderancas")->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($colsL as $colReal) {
+        if (strcasecmp($colReal, 'valor_repassado') === 0) {
+            $temColRepasseLider = true;
+            break;
+        }
+    }
+} catch (Exception $e) {
+    $temColRepasseLider = false;
+}
+
+try {
     $colsVotos = $pdo->query("SHOW COLUMNS FROM votos")->fetchAll(PDO::FETCH_COLUMN);
     foreach ($colsVotos as $colReal) {
         if (strcasecmp($colReal, 'numero') === 0) {
@@ -45,7 +82,7 @@ try {
         }
     }
 } catch (Exception $e) {
-    $colunaExiste = false;
+    $temColNumeroVotos = false;
 }
 
 // ============================================================
@@ -54,13 +91,13 @@ try {
 $filtrou       = isset($_GET['filtrar']);
 $numCandidato  = trim((string)($_GET['numero_candidato'] ?? ''));
 $anoFiltro     = (int)($_GET['ano'] ?? 0);
-$tipoVisao     = $_GET['tipo'] ?? 'todos'; // todos | coordenadores | liderancas
+$tipoVisao     = $_GET['tipo'] ?? 'todos'; // todos | coordenadores | liderancas | membros
 $coordenadorId = (int)($_GET['coordenador_id'] ?? 0);
 $ordem         = $_GET['ordem'] ?? 'nome_asc';
 $somenteAtivos = $filtrou ? (($_GET['ativos'] ?? '0') === '1') : true;
 $busca         = trim((string)($_GET['busca'] ?? ''));
 
-if (!in_array($tipoVisao, ['todos', 'coordenadores', 'liderancas'], true)) {
+if (!in_array($tipoVisao, ['todos', 'coordenadores', 'liderancas', 'membros'], true)) {
     $tipoVisao = 'todos';
 }
 if (!in_array($ordem, ['cpv_asc', 'cpv_desc', 'votos_desc', 'repasse_desc', 'meta_desc', 'nome_asc'], true)) {
@@ -69,8 +106,6 @@ if (!in_array($ordem, ['cpv_asc', 'cpv_desc', 'votos_desc', 'repasse_desc', 'met
 
 // ============================================================
 // LISTAS PARA SELECTS DE FILTRO
-// Cruza `coordenadores.numero_candidato` = `votos.numero`
-// e pega o nome em `votos.nomeCandidatoResp`
 // ============================================================
 $COLL = 'utf8mb4_general_ci';
 
@@ -284,18 +319,112 @@ function compararItens(array $a, array $b, string $ordem): int {
 }
 
 // ============================================================
-// CONSULTAS HIERÁRQUICAS (COORDENADOR -> LIDERANÇAS -> SUBTOTAL)
+// CONSULTAS HIERÁRQUICAS (COORDENADOR -> LIDERANÇAS -> MEMBROS -> SUBTOTAL)
 // ============================================================
-$grupos           = [];
-$totalRegistros   = 0;
-$totalInvestido   = 0.0;
-$totalVotos       = 0;
-$totalMeta        = 0;
-$totalSecoes      = 0;
-$investidoComVoto = 0.0;
-$votosComRepasse  = 0;
+$grupos             = [];
+$totalRegistros     = 0;
+$totalInvestido     = 0.0;
+$totalPagoCoord     = 0.0;
+$totalPagoLider     = 0.0;
+$totalPagoMembro    = 0.0;
+$totalVotos         = 0;
+$totalMeta          = 0;
+$totalSecoes        = 0;
+$investidoComVoto   = 0.0;
+$votosComRepasse    = 0;
 
-if ($filtrou && $colunaExiste && $temColNumeroVotos) {
+if ($filtrou && ($tabelaPagExiste || $temColRepasseLider || $temColRepasseCoord) && $temColNumeroVotos) {
+    // --------------------------------------------------------
+    // 0. CARREGA E AGREGA TODOS OS PAGAMENTOS DE `pagamentos_equipe`
+    // --------------------------------------------------------
+    $pagPorCoord          = []; // [cid => float]
+    $pagDiretoLider       = []; // [lid => float]
+    $pagMembrosPorLider   = []; // [lid => float]
+    $listaMembrosPorLider = []; // [lid => [ ['membro_id'=>, 'nome_agente'=>, 'valor_repassado'=>, 'qtd_pagamentos'=>, 'ativo'=>] ]]
+
+    if ($tabelaPagExiste) {
+        $whereP  = [];
+        $paramsP = [];
+
+        if ($anoFiltro > 0) {
+            $whereP[]            = "p.ano_campanha = :ano_pag";
+            $paramsP[':ano_pag'] = $anoFiltro;
+        }
+        if ($numCandidato !== '') {
+            $whereP[]             = "p.numero_candidato = :cand_pag";
+            $paramsP[':cand_pag'] = (int)$numCandidato;
+        }
+        if ($coordenadorId > 0) {
+            $whereP[]            = "p.coordenador_id = :cid_pag";
+            $paramsP[':cid_pag'] = $coordenadorId;
+        }
+
+        $sqlWhereP = $whereP ? ('WHERE ' . implode(' AND ', $whereP)) : '';
+
+        $joinMembro = $temTabelaMembros
+            ? "LEFT JOIN lideranca_membros m ON m.id = p.membro_id"
+            : "";
+        $colMembro  = $temTabelaMembros
+            ? "m.nome AS membro_nome, m.apelido AS membro_apelido, COALESCE(m.ativo, 1) AS membro_ativo"
+            : "NULL AS membro_nome, NULL AS membro_apelido, 1 AS membro_ativo";
+
+        $sqlPag = "
+            SELECT p.coordenador_id,
+                   p.lider_id,
+                   p.membro_id,
+                   p.tipo_favorecido,
+                   SUM(p.valor) AS total_pago,
+                   COUNT(*) AS qtd_pagamentos,
+                   $colMembro
+              FROM pagamentos_equipe p
+              $joinMembro
+              $sqlWhereP
+             GROUP BY p.coordenador_id, p.lider_id, p.membro_id, p.tipo_favorecido
+                      " . ($temTabelaMembros ? ", m.nome, m.apelido, m.ativo" : "") . "
+        ";
+
+        $stmtPag = $pdo->prepare($sqlPag);
+        $stmtPag->execute($paramsP);
+
+        foreach ($stmtPag->fetchAll() as $pRow) {
+            $cid   = (int)$pRow['coordenador_id'];
+            $lid   = (int)($pRow['lider_id'] ?? 0);
+            $mid   = (int)($pRow['membro_id'] ?? 0);
+            $tipoF = strtolower(trim((string)$pRow['tipo_favorecido']));
+            $val   = (float)$pRow['total_pago'];
+            $qtd   = (int)$pRow['qtd_pagamentos'];
+
+            if ($tipoF === 'coordenador') {
+                $pagPorCoord[$cid] = ($pagPorCoord[$cid] ?? 0.0) + $val;
+            } elseif ($tipoF === 'lideranca' && $lid > 0) {
+                $pagDiretoLider[$lid] = ($pagDiretoLider[$lid] ?? 0.0) + $val;
+            } elseif ($tipoF === 'membro' && $lid > 0) {
+                $ativoM = (int)($pRow['membro_ativo'] ?? 1);
+                if ($somenteAtivos && $ativoM === 0) {
+                    continue;
+                }
+                $nomeM = trim((string)($pRow['membro_nome'] ?? 'Membro #' . $mid));
+                $apelM = trim((string)($pRow['membro_apelido'] ?? ''));
+                $nomeExibM = $apelM !== '' ? "{$nomeM} ({$apelM})" : $nomeM;
+
+                if ($busca !== '' && $tipoVisao === 'membros') {
+                    if (stripos($nomeExibM, $busca) === false) {
+                        continue;
+                    }
+                }
+
+                $pagMembrosPorLider[$lid] = ($pagMembrosPorLider[$lid] ?? 0.0) + $val;
+                $listaMembrosPorLider[$lid][] = [
+                    'membro_id'       => $mid,
+                    'nome_agente'     => $nomeExibM,
+                    'valor_repassado' => $val,
+                    'qtd_pagamentos'  => $qtd,
+                    'ativo'           => $ativoM,
+                ];
+            }
+        }
+    }
+
     // --------------------------------------------------------
     // 1. BUSCA COORDENADORES
     // --------------------------------------------------------
@@ -313,7 +442,7 @@ if ($filtrou && $colunaExiste && $temColNumeroVotos) {
         $whereC[]        = "c.id = :cid";
         $paramsC[':cid'] = $coordenadorId;
     }
-    if ($busca !== '') {
+    if ($busca !== '' && $tipoVisao !== 'membros') {
         $whereC[] = "(c.nome LIKE :busca1 OR EXISTS (
             SELECT 1 FROM liderancas l2
              WHERE l2.coordenador_id = c.id
@@ -333,6 +462,11 @@ if ($filtrou && $colunaExiste && $temColNumeroVotos) {
 
     $sqlWhereC = $whereC ? 'WHERE ' . implode(' AND ', $whereC) : '';
 
+    $colRepasseCoordSql = $temColRepasseCoord
+        ? "COALESCE(c.valor_repassado, 0) AS repasse_cadastro_coord"
+        : "0 AS repasse_cadastro_coord";
+    $groupRepasseCoordSql = $temColRepasseCoord ? ", c.valor_repassado" : "";
+
     $sqlC = "
         SELECT
             'Coordenador' AS tipo,
@@ -345,7 +479,7 @@ if ($filtrou && $colunaExiste && $temColNumeroVotos) {
             COALESCE(NULLIF(:ano_exib, 0), c.ano_campanha) AS ano,
             c.ativo,
             COALESCE(c.expectativa_votos, 0) AS meta_votos,
-            COALESCE(c.valor_repassado, 0) AS valor_repassado,
+            $colRepasseCoordSql,
             COUNT(DISTINCT CONCAT(cs.numeroZona, '-', cs.numeroSecao)) AS qtd_secoes,
             COALESCE(SUM(v.qtdVotos), 0) AS votos_obtidos
         FROM coordenadores c
@@ -359,7 +493,7 @@ if ($filtrou && $colunaExiste && $temColNumeroVotos) {
         $sqlWhereC
         GROUP BY
             c.id, c.nome, c.numero_candidato, c.ano_campanha,
-            c.ativo, c.expectativa_votos, c.valor_repassado
+            c.ativo, c.expectativa_votos $groupRepasseCoordSql
     ";
 
     $paramsC[':ano_exib'] = $anoFiltro;
@@ -368,8 +502,16 @@ if ($filtrou && $colunaExiste && $temColNumeroVotos) {
     $coordenadoresRows = $stmtC->fetchAll();
 
     foreach ($coordenadoresRows as $row) {
-        enriquecerMetricas($row, $mapaCandidatos, $mapaRotuloCand);
         $cid = (int)$row['coordenador_id'];
+        $repCadCoord = (float)($row['repasse_cadastro_coord'] ?? 0.0);
+        $repPagCoord = $pagPorCoord[$cid] ?? 0.0;
+
+        $row['repasse_cadastro_coord'] = $repCadCoord;
+        $row['repasse_pag_coord']      = $repPagCoord;
+        $row['valor_repassado']        = $repCadCoord + $repPagCoord;
+
+        enriquecerMetricas($row, $mapaCandidatos, $mapaRotuloCand);
+
         $grupos[$cid] = [
             'coordenador' => $row,
             'liderancas'  => [],
@@ -380,7 +522,7 @@ if ($filtrou && $colunaExiste && $temColNumeroVotos) {
     // --------------------------------------------------------
     // 2. BUSCA LIDERANÇAS E ANEXA AO RESPECTIVO COORDENADOR
     // --------------------------------------------------------
-    if ($tipoVisao === 'todos' || $tipoVisao === 'liderancas') {
+    if (in_array($tipoVisao, ['todos', 'liderancas', 'membros'], true)) {
         $whereL  = [];
         $paramsL = [];
 
@@ -396,7 +538,7 @@ if ($filtrou && $colunaExiste && $temColNumeroVotos) {
             $whereL[]        = "l.coordenador_id = :cid";
             $paramsL[':cid'] = $coordenadorId;
         }
-        if ($busca !== '') {
+        if ($busca !== '' && $tipoVisao !== 'membros') {
             $whereL[]          = "(l.nome LIKE :busca OR c.nome LIKE :busca)";
             $paramsL[':busca'] = '%' . $busca . '%';
         }
@@ -410,6 +552,14 @@ if ($filtrou && $colunaExiste && $temColNumeroVotos) {
 
         $sqlWhereL = $whereL ? 'WHERE ' . implode(' AND ', $whereL) : '';
 
+        $colRepasseLiderSql = $temColRepasseLider
+            ? "COALESCE(l.valor_repassado, 0) AS repasse_cadastro_lider"
+            : "0 AS repasse_cadastro_lider";
+
+        $groupRepasseLiderSql = $temColRepasseLider
+            ? ", l.valor_repassado"
+            : "";
+
         $sqlL = "
             SELECT
                 'Liderança' AS tipo,
@@ -422,7 +572,7 @@ if ($filtrou && $colunaExiste && $temColNumeroVotos) {
                 COALESCE(NULLIF(:ano_exib, 0), c.ano_campanha) AS ano,
                 l.ativo,
                 COALESCE(l.expectativa_votos, 0) AS meta_votos,
-                COALESCE(l.valor_repassado, 0) AS valor_repassado,
+                $colRepasseLiderSql,
                 COUNT(DISTINCT CONCAT(ls.numeroZona, '-', ls.numeroSecao)) AS qtd_secoes,
                 COALESCE(SUM(v.qtdVotos), 0) AS votos_obtidos
             FROM liderancas l
@@ -438,7 +588,7 @@ if ($filtrou && $colunaExiste && $temColNumeroVotos) {
             $sqlWhereL
             GROUP BY
                 l.id, l.coordenador_id, l.nome, c.nome, c.numero_candidato, c.ano_campanha,
-                l.ativo, l.expectativa_votos, l.valor_repassado
+                l.ativo, l.expectativa_votos $groupRepasseLiderSql
         ";
 
         $paramsL[':ano_exib'] = $anoFiltro;
@@ -446,31 +596,60 @@ if ($filtrou && $colunaExiste && $temColNumeroVotos) {
         $stmtL->execute($paramsL);
 
         foreach ($stmtL->fetchAll() as $rowL) {
-            enriquecerMetricas($rowL, $mapaCandidatos, $mapaRotuloCand);
             $cid = (int)$rowL['coordenador_id'];
+            $lid = (int)$rowL['agente_id'];
+
+            $membrosLid = $listaMembrosPorLider[$lid] ?? [];
+
+            // No modo "Somente Membros", ignora lideranças sem membros com repasse
+            if ($tipoVisao === 'membros' && empty($membrosLid)) {
+                continue;
+            }
+
+            $repCadLider = (float)($rowL['repasse_cadastro_lider'] ?? 0.0);
+            $repPagLider = $pagDiretoLider[$lid] ?? 0.0;
+            $repMembros  = $pagMembrosPorLider[$lid] ?? 0.0;
+
+            $rowL['repasse_cadastro_lider'] = $repCadLider;
+            $rowL['repasse_pag_lider']      = $repPagLider;
+            $rowL['repasse_direto_lider']   = $repCadLider + $repPagLider;
+            $rowL['repasse_membros']        = $repMembros;
+            $rowL['valor_repassado']        = ($tipoVisao === 'membros')
+                ? $repMembros
+                : ($repCadLider + $repPagLider + $repMembros);
+            $rowL['membros_pagos']          = $membrosLid;
+
+            usort($rowL['membros_pagos'], fn($a, $b) => $b['valor_repassado'] <=> $a['valor_repassado']);
+
+            enriquecerMetricas($rowL, $mapaCandidatos, $mapaRotuloCand);
+
             if (isset($grupos[$cid])) {
                 $grupos[$cid]['liderancas'][] = $rowL;
             }
         }
     }
 
-    if ($tipoVisao === 'liderancas') {
+    if ($tipoVisao === 'liderancas' || $tipoVisao === 'membros') {
         $grupos = array_filter($grupos, fn($g) => count($g['liderancas']) > 0);
     }
 
     // --------------------------------------------------------
-    // 3. CALCULA SUBTOTAL DE CADA GRUPO (COORDENADOR + LIDERANÇAS)
+    // 3. CALCULA SUBTOTAL DE CADA GRUPO
     // --------------------------------------------------------
     foreach ($grupos as $cid => &$g) {
         usort($g['liderancas'], fn($a, $b) => compararItens($a, $b, $ordem));
 
         $coord = $g['coordenador'];
         $incluirCoordNaSoma = ($tipoVisao === 'todos' || $tipoVisao === 'coordenadores');
+        $somenteMembrosMode = ($tipoVisao === 'membros');
 
-        $subRepasse = $incluirCoordNaSoma ? $coord['valor_repassado'] : 0.0;
-        $subVotos   = $incluirCoordNaSoma ? $coord['votos_obtidos']   : 0;
-        $subMeta    = $incluirCoordNaSoma ? $coord['meta_votos']      : 0;
-        $subSecoes  = $incluirCoordNaSoma ? $coord['qtd_secoes']      : 0;
+        $subPagoCoord    = $incluirCoordNaSoma ? $coord['valor_repassado'] : 0.0;
+        $subPagoLider    = 0.0;
+        $subPagoMembro   = 0.0;
+        $subVotos        = $incluirCoordNaSoma ? $coord['votos_obtidos'] : 0;
+        $subMeta         = $incluirCoordNaSoma ? $coord['meta_votos']    : 0;
+        $subSecoes       = $incluirCoordNaSoma ? $coord['qtd_secoes']    : 0;
+        $qtdMembrosPagos = 0;
 
         if ($incluirCoordNaSoma) {
             $totalRegistros++;
@@ -481,34 +660,52 @@ if ($filtrou && $colunaExiste && $temColNumeroVotos) {
         }
 
         foreach ($g['liderancas'] as $lid) {
-            $subRepasse += $lid['valor_repassado'];
-            $subVotos   += $lid['votos_obtidos'];
-            $subMeta    += $lid['meta_votos'];
-            $subSecoes  += $lid['qtd_secoes'];
-            $totalRegistros++;
+            $qtdMembrosLid = count($lid['membros_pagos']);
+            $qtdMembrosPagos += $qtdMembrosLid;
 
-            if ($lid['valor_repassado'] > 0 && $lid['votos_obtidos'] > 0) {
-                $investidoComVoto += $lid['valor_repassado'];
-                $votosComRepasse  += $lid['votos_obtidos'];
+            if ($somenteMembrosMode) {
+                $subPagoMembro  += $lid['repasse_membros'];
+                $totalRegistros += $qtdMembrosLid;
+            } else {
+                $subPagoLider  += $lid['repasse_direto_lider'];
+                $subPagoMembro += $lid['repasse_membros'];
+                $subVotos      += $lid['votos_obtidos'];
+                $subMeta       += $lid['meta_votos'];
+                $subSecoes     += $lid['qtd_secoes'];
+                $totalRegistros++;
+
+                if ($lid['valor_repassado'] > 0 && $lid['votos_obtidos'] > 0) {
+                    $investidoComVoto += $lid['valor_repassado'];
+                    $votosComRepasse  += $lid['votos_obtidos'];
+                }
             }
         }
 
+        $subRepasse = $subPagoCoord + $subPagoLider + $subPagoMembro;
+
         $g['subtotal'] = [
-            'nome_agente'     => $coord['nome_agente'],
-            'qtd_liderancas'  => count($g['liderancas']),
-            'qtd_secoes'      => $subSecoes,
-            'valor_repassado' => $subRepasse,
-            'meta_votos'      => $subMeta,
-            'votos_obtidos'   => $subVotos,
-            'pct_meta'        => ($subMeta > 0) ? (($subVotos / $subMeta) * 100) : null,
-            'custo_por_voto'  => ($subVotos > 0) ? ($subRepasse / $subVotos) : null,
-            'votos_por_mil'   => ($subRepasse > 0) ? (($subVotos / $subRepasse) * 1000) : null,
+            'nome_agente'       => $coord['nome_agente'],
+            'qtd_liderancas'    => count($g['liderancas']),
+            'qtd_membros_pagos' => $qtdMembrosPagos,
+            'qtd_secoes'        => $subSecoes,
+            'pago_coord'        => $subPagoCoord,
+            'pago_lider'        => $subPagoLider,
+            'pago_membro'       => $subPagoMembro,
+            'valor_repassado'   => $subRepasse,
+            'meta_votos'        => $subMeta,
+            'votos_obtidos'     => $subVotos,
+            'pct_meta'          => ($subMeta > 0) ? (($subVotos / $subMeta) * 100) : null,
+            'custo_por_voto'    => ($subVotos > 0) ? ($subRepasse / $subVotos) : null,
+            'votos_por_mil'     => ($subRepasse > 0) ? (($subVotos / $subRepasse) * 1000) : null,
         ];
 
-        $totalInvestido += $subRepasse;
-        $totalVotos     += $subVotos;
-        $totalMeta      += $subMeta;
-        $totalSecoes    += $subSecoes;
+        $totalInvestido  += $subRepasse;
+        $totalPagoCoord  += $subPagoCoord;
+        $totalPagoLider  += $subPagoLider;
+        $totalPagoMembro += $subPagoMembro;
+        $totalVotos      += $subVotos;
+        $totalMeta       += $subMeta;
+        $totalSecoes     += $subSecoes;
     }
     unset($g);
 
@@ -602,7 +799,7 @@ function renderBadgeDesempenho(float $repasse, int $votos, ?float $cpv, float $c
     }
     .kpi .rotulo { font-size: 11px; text-transform: uppercase; color: #666; letter-spacing: .7px; }
     .kpi .valor  { font-size: 22px; font-weight: bold; color: #0069d9; margin-top: 4px; }
-    .kpi .sub    { font-size: 11.5px; color: #888; margin-top: 3px; }
+    .kpi .sub    { font-size: 11.5px; color: #777; margin-top: 4px; line-height: 1.35; }
     .kpi.verde   { border-left-color: #28a745; } .kpi.verde .valor   { color: #28a745; }
     .kpi.roxo    { border-left-color: #6f42c1; } .kpi.roxo .valor    { color: #6f42c1; }
     .kpi.laranja { border-left-color: #fd7e14; } .kpi.laranja .valor { color: #fd7e14; }
@@ -664,8 +861,30 @@ function renderBadgeDesempenho(float $repasse, int $votos, ?float $cpv, float $c
         background: #fff;
     }
     tr.linha-lideranca:hover td { background: #fafbfd; }
+
+    tr.linha-membro td {
+        background: #fcfaff;
+        font-size: 12.5px;
+        color: #475569;
+        padding-top: 7px;
+        padding-bottom: 7px;
+    }
+    tr.linha-membro:hover td { background: #f5f0ff; }
+
     .indent-lider {
-        padding-left: 22px;
+        padding-left: 20px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .indent-membro {
+        padding-left: 42px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .indent-membro-direto {
+        padding-left: 8px;
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -700,9 +919,10 @@ function renderBadgeDesempenho(float $repasse, int $votos, ?float $cpv, float $c
         display: inline-block; padding: 3px 9px; border-radius: 10px;
         font-size: 11px; font-weight: bold; text-transform: uppercase;
     }
-    .tipo-coord { background: #d0e4fb; color: #004a99; }
-    .tipo-lid   { background: #ede8fb; color: #5a2ca0; }
-    .tipo-sub   { background: #cbd5e1; color: #1e293b; }
+    .tipo-coord  { background: #d0e4fb; color: #004a99; }
+    .tipo-lid    { background: #d4f5dd; color: #1c7a34; }
+    .tipo-membro { background: #ede8fb; color: #5a2ca0; font-size: 10px; }
+    .tipo-sub    { background: #cbd5e1; color: #1e293b; }
 
     .status-eficiencia {
         display: inline-block; padding: 3px 9px; border-radius: 12px;
@@ -724,6 +944,14 @@ function renderBadgeDesempenho(float $repasse, int $votos, ?float $cpv, float $c
     }
     .barra-meta > span { display: block; height: 100%; background: #28a745; }
 
+    .detalhe-repasse {
+        display: block;
+        font-size: 11px;
+        color: #64748b;
+        font-weight: normal;
+        margin-top: 2px;
+    }
+
     @media print {
         .no-print { display: none !important; }
         body { margin: 0; background: #fff; }
@@ -738,7 +966,7 @@ function renderBadgeDesempenho(float $repasse, int $votos, ?float $cpv, float $c
 <div class="topo-links no-print">
     <div>
         <a href="index_card.php" class="link-voltar">&larr; Voltar ao menu</a>
-        <a href="repasses_financeiros.php" class="link-voltar">💰 Atualizar valores repassados</a>
+        <a href="pagamentos_equipe.php" class="link-voltar">💸 Lançar / Atualizar pagamentos da equipe</a>
     </div>
     <?php if ($filtrou): ?>
         <button type="button" class="btn btn-outline" onclick="window.print()">🖨️ Imprimir / PDF</button>
@@ -747,7 +975,7 @@ function renderBadgeDesempenho(float $repasse, int $votos, ?float $cpv, float $c
 
 <h1>📊 Relatório de Desempenho — Votos vs. Repasse Financeiro</h1>
 <div class="subtitulo">
-    Apuração hierárquica por <strong>Coordenador</strong> e suas <strong>Lideranças</strong>, com subtotal consolidado de repasses e <strong>Custo por Voto (CPV)</strong> por equipe.
+    Apuração hierárquica acumulando <code>liderancas.valor_repassado</code> e todos os pagamentos registrados para <strong>Coordenadores</strong>, <strong>Lideranças</strong> e <strong>Membros de Grupo</strong>, com cálculo de <strong>Custo por Voto (CPV)</strong>.
 </div>
 
 <div class="barra-usuario no-print">
@@ -764,12 +992,10 @@ function renderBadgeDesempenho(float $repasse, int $votos, ?float $cpv, float $c
     <?php endif; ?>
 </div>
 
-<?php if (!$colunaExiste): ?>
+<?php if (!$tabelaPagExiste && !$temColRepasseLider && !$temColRepasseCoord): ?>
     <div class="alerta">
-        <strong>Coluna <code>valor_repassado</code> não encontrada no banco de dados.</strong>
-        Execute o SQL abaixo no phpMyAdmin antes de acessar este relatório:
-        <pre>ALTER TABLE coordenadores ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER expectativa_votos;
-ALTER TABLE liderancas    ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER expectativa_votos;</pre>
+        <strong>Nenhuma fonte financeira encontrada no banco de dados.</strong>
+        Crie a tabela <code>pagamentos_equipe</code> ou a coluna <code>liderancas.valor_repassado</code> antes de acessar este relatório.
     </div>
 <?php elseif (!$temColNumeroVotos): ?>
     <div class="alerta">
@@ -809,9 +1035,10 @@ ALTER TABLE liderancas    ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFA
 
         <label for="tipo">Exibir:</label>
         <select name="tipo" id="tipo">
-            <option value="todos" <?= $tipoVisao === 'todos' ? 'selected' : '' ?>>Coordenadores e Lideranças</option>
+            <option value="todos" <?= $tipoVisao === 'todos' ? 'selected' : '' ?>>Coordenadores, Lideranças e Membros</option>
             <option value="coordenadores" <?= $tipoVisao === 'coordenadores' ? 'selected' : '' ?>>Somente Coordenadores</option>
-            <option value="liderancas" <?= $tipoVisao === 'liderancas' ? 'selected' : '' ?>>Somente Lideranças</option>
+            <option value="liderancas" <?= $tipoVisao === 'liderancas' ? 'selected' : '' ?>>Somente Lideranças e Membros</option>
+            <option value="membros" <?= $tipoVisao === 'membros' ? 'selected' : '' ?>>Somente Membros</option>
         </select>
 
         <label for="coordenador_id">Coordenador:</label>
@@ -861,9 +1088,13 @@ ALTER TABLE liderancas    ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFA
             </div>
 
             <div class="kpi roxo">
-                <div class="rotulo">Total Repassado</div>
+                <div class="rotulo">Total Repassado (Acumulado)</div>
                 <div class="valor">R$ <?= number_format($totalInvestido, 2, ',', '.') ?></div>
-                <div class="sub">Coordenadores + Lideranças</div>
+                <div class="sub">
+                    Coord.: R$ <?= number_format($totalPagoCoord, 2, ',', '.') ?> ·
+                    Líd.: R$ <?= number_format($totalPagoLider, 2, ',', '.') ?> ·
+                    Memb.: R$ <?= number_format($totalPagoMembro, 2, ',', '.') ?>
+                </div>
             </div>
 
             <div class="kpi verde">
@@ -894,15 +1125,15 @@ ALTER TABLE liderancas    ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFA
             </div>
         </div>
 
-        <!-- Tabela Hierárquica: Coordenador -> Lideranças -> Subtotal -->
+        <!-- Tabela Hierárquica: Coordenador -> Lideranças -> Membros -> Subtotal -->
         <div class="tabela-wrap">
             <table>
                 <thead>
                     <tr>
-                        <th style="width:45px;">#</th>
+                        <th style="width:55px;">#</th>
                         <th style="width:115px;">Papel</th>
                         <th>Nome</th>
-                        <th>Candidato</th>
+                        <th>Candidato / Vínculo</th>
                         <th class="centro">Seções</th>
                         <th class="num">Repasse (R$)</th>
                         <th class="num">Meta</th>
@@ -917,7 +1148,7 @@ ALTER TABLE liderancas    ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFA
                     <?php if (!$grupos): ?>
                         <tr>
                             <td colspan="12" style="text-align:center; padding:26px; color:#777;">
-                                Nenhum coordenador ou liderança vinculado encontrado para os filtros selecionados.
+                                Nenhum registro encontrado para os filtros selecionados.
                             </td>
                         </tr>
                     <?php else: ?>
@@ -939,6 +1170,14 @@ ALTER TABLE liderancas    ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFA
                                     $cpvMedioComVerba
                                 );
                                 $largMetaC = ($coord['pct_meta'] !== null) ? min(100, max(0, $coord['pct_meta'])) : 0;
+
+                                $partesCoord = [];
+                                if (($coord['repasse_cadastro_coord'] ?? 0) > 0) {
+                                    $partesCoord[] = 'Cad.: R$ ' . number_format($coord['repasse_cadastro_coord'], 2, ',', '.');
+                                }
+                                if (($coord['repasse_pag_coord'] ?? 0) > 0) {
+                                    $partesCoord[] = 'Pgtos: R$ ' . number_format($coord['repasse_pag_coord'], 2, ',', '.');
+                                }
                         ?>
                             <tr class="linha-coordenador">
                                 <td><strong><?= $numGrupo ?></strong></td>
@@ -960,7 +1199,12 @@ ALTER TABLE liderancas    ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFA
                                     </span>
                                 </td>
                                 <td class="centro"><?= number_format($coord['qtd_secoes'], 0, ',', '.') ?></td>
-                                <td class="num">R$ <?= number_format($coord['valor_repassado'], 2, ',', '.') ?></td>
+                                <td class="num">
+                                    <strong>R$ <?= number_format($coord['valor_repassado'], 2, ',', '.') ?></strong>
+                                    <?php if (count($partesCoord) > 1): ?>
+                                        <span class="detalhe-repasse"><?= implode(' + ', $partesCoord) ?></span>
+                                    <?php endif; ?>
+                                </td>
                                 <td class="num"><?= $coord['meta_votos'] > 0 ? number_format($coord['meta_votos'], 0, ',', '.') : '—' ?></td>
                                 <td class="num">
                                     <strong style="color:#0069d9; font-size:14px;">
@@ -994,27 +1238,41 @@ ALTER TABLE liderancas    ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFA
                         <?php
                             endif;
 
-                            // 2) LINHAS DAS LIDERANÇAS VINCULADAS AO COORDENADOR
-                            if ($tipoVisao === 'todos' || $tipoVisao === 'liderancas'):
+                            // 2) LINHAS DAS LIDERANÇAS E SEUS MEMBROS PAGOS
+                            if (in_array($tipoVisao, ['todos', 'liderancas', 'membros'], true)):
                                 $idxLid = 1;
                                 foreach ($lids as $lid):
-                                    [$classeCpvL, $badgeHtmlL] = renderBadgeDesempenho(
-                                        $lid['valor_repassado'],
-                                        $lid['votos_obtidos'],
-                                        $lid['custo_por_voto'],
-                                        $cpvMedioComVerba
-                                    );
-                                    $largMetaL = ($lid['pct_meta'] !== null) ? min(100, max(0, $lid['pct_meta'])) : 0;
+                                    $codLid = $numGrupo . '.' . $idxLid++;
+
+                                    if ($tipoVisao !== 'membros'):
+                                        [$classeCpvL, $badgeHtmlL] = renderBadgeDesempenho(
+                                            $lid['valor_repassado'],
+                                            $lid['votos_obtidos'],
+                                            $lid['custo_por_voto'],
+                                            $cpvMedioComVerba
+                                        );
+                                        $largMetaL = ($lid['pct_meta'] !== null) ? min(100, max(0, $lid['pct_meta'])) : 0;
+
+                                        $partesLider = [];
+                                        if ($lid['repasse_cadastro_lider'] > 0) {
+                                            $partesLider[] = 'Cad.: R$ ' . number_format($lid['repasse_cadastro_lider'], 2, ',', '.');
+                                        }
+                                        if ($lid['repasse_pag_lider'] > 0) {
+                                            $partesLider[] = 'Pgtos: R$ ' . number_format($lid['repasse_pag_lider'], 2, ',', '.');
+                                        }
+                                        if ($lid['repasse_membros'] > 0) {
+                                            $partesLider[] = 'Memb.: R$ ' . number_format($lid['repasse_membros'], 2, ',', '.');
+                                        }
                         ?>
                             <tr class="linha-lideranca">
-                                <td style="color:#888; font-size:12px;"><?= $numGrupo . '.' . $idxLid++ ?></td>
+                                <td style="color:#888; font-size:12px;"><?= $codLid ?></td>
                                 <td>
                                     <span class="tipo-badge tipo-lid">Liderança</span>
                                 </td>
                                 <td>
                                     <span class="indent-lider">
                                         <span class="indent-seta">↳</span>
-                                        <span><?= htmlspecialchars($lid['nome_agente']) ?></span>
+                                        <span><strong><?= htmlspecialchars($lid['nome_agente']) ?></strong></span>
                                         <?php if ((int)$lid['ativo'] === 0): ?>
                                             <span style="font-size:11px; color:#dc3545;">(Inativo)</span>
                                         <?php endif; ?>
@@ -1026,7 +1284,14 @@ ALTER TABLE liderancas    ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFA
                                     </span>
                                 </td>
                                 <td class="centro"><?= number_format($lid['qtd_secoes'], 0, ',', '.') ?></td>
-                                <td class="num">R$ <?= number_format($lid['valor_repassado'], 2, ',', '.') ?></td>
+                                <td class="num">
+                                    <strong>R$ <?= number_format($lid['valor_repassado'], 2, ',', '.') ?></strong>
+                                    <?php if ($lid['repasse_cadastro_lider'] > 0 || count($partesLider) > 1): ?>
+                                        <span class="detalhe-repasse">
+                                            <?= implode(' + ', $partesLider) ?>
+                                        </span>
+                                    <?php endif; ?>
+                                </td>
                                 <td class="num"><?= $lid['meta_votos'] > 0 ? number_format($lid['meta_votos'], 0, ',', '.') : '—' ?></td>
                                 <td class="num">
                                     <strong style="color:#0069d9;">
@@ -1058,10 +1323,50 @@ ALTER TABLE liderancas    ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFA
                                 <td class="centro"><?= $badgeHtmlL ?></td>
                             </tr>
                         <?php
+                                    endif;
+
+                            // 2.1) LINHAS DOS MEMBROS QUE RECEBERAM REPASSE NESTA LIDERANÇA
+                            $idxMem = 1;
+                            foreach ($lid['membros_pagos'] as $mem):
+                        ?>
+                            <tr class="linha-membro">
+                                <td style="color:#888; font-size:11.5px;"><?= $codLid . '.' . $idxMem++ ?></td>
+                                <td>
+                                    <span class="tipo-badge tipo-membro">Membro</span>
+                                </td>
+                                <td>
+                                    <span class="<?= $tipoVisao === 'membros' ? 'indent-membro-direto' : 'indent-membro' ?>">
+                                        <span class="indent-seta">↳</span>
+                                        <span><strong><?= htmlspecialchars($mem['nome_agente']) ?></strong></span>
+                                        <?php if ((int)$mem['ativo'] === 0): ?>
+                                            <span style="font-size:10.5px; color:#dc3545;">(Inativo)</span>
+                                        <?php endif; ?>
+                                    </span>
+                                </td>
+                                <td>
+                                    <span style="font-size:11.5px; color:#64748b;">
+                                        Líd.: <strong><?= htmlspecialchars($lid['nome_agente']) ?></strong>
+                                        · Coord.: <?= htmlspecialchars($coord['nome_agente']) ?>
+                                        (<?= (int)$mem['qtd_pagamentos'] ?> pgto.)
+                                    </span>
+                                </td>
+                                <td class="centro" style="color:#aaa;">—</td>
+                                <td class="num" style="color:#5a2ca0; font-weight:bold;">
+                                    R$ <?= number_format($mem['valor_repassado'], 2, ',', '.') ?>
+                                </td>
+                                <td class="num" style="color:#aaa;">—</td>
+                                <td class="num" style="color:#aaa;">—</td>
+                                <td class="num" style="color:#aaa;">—</td>
+                                <td class="num" style="color:#aaa;">—</td>
+                                <td class="num" style="color:#aaa;">—</td>
+                                <td class="centro" style="color:#aaa;">—</td>
+                            </tr>
+                        <?php
+                            endforeach;
                                 endforeach;
                             endif;
 
-                            // 3) SUBTOTAL DA EQUIPE (COORDENADOR + SUAS LIDERANÇAS)
+                            // 3) SUBTOTAL DA EQUIPE
                             if ($tipoVisao !== 'coordenadores'):
                                 [$classeCpvS, $badgeHtmlS] = renderBadgeDesempenho(
                                     $sub['valor_repassado'],
@@ -1079,17 +1384,30 @@ ALTER TABLE liderancas    ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFA
                                 <td colspan="2">
                                     Subtotal — Equipe <?= htmlspecialchars($coord['nome_agente']) ?>
                                     <span style="font-weight:normal; font-size:12px; color:#475569;">
-                                        (<?= $tipoVisao === 'todos' ? 'Coordenador + ' : '' ?><?= (int)$sub['qtd_liderancas'] ?> liderança(s))
+                                        <?php if ($tipoVisao === 'membros'): ?>
+                                            (<?= (int)$sub['qtd_membros_pagos'] ?> membro(s))
+                                        <?php else: ?>
+                                            (<?= $tipoVisao === 'todos' ? 'Coordenador + ' : '' ?><?= (int)$sub['qtd_liderancas'] ?> liderança(s)<?= $sub['qtd_membros_pagos'] > 0 ? ' + ' . (int)$sub['qtd_membros_pagos'] . ' membro(s)' : '' ?>)
+                                        <?php endif; ?>
                                     </span>
                                 </td>
-                                <td class="centro"><?= number_format($sub['qtd_secoes'], 0, ',', '.') ?></td>
-                                <td class="num">R$ <?= number_format($sub['valor_repassado'], 2, ',', '.') ?></td>
-                                <td class="num"><?= $sub['meta_votos'] > 0 ? number_format($sub['meta_votos'], 0, ',', '.') : '—' ?></td>
+                                <td class="centro"><?= $tipoVisao === 'membros' ? '—' : number_format($sub['qtd_secoes'], 0, ',', '.') ?></td>
+                                <td class="num">
+                                    R$ <?= number_format($sub['valor_repassado'], 2, ',', '.') ?>
+                                    <?php if ($tipoVisao !== 'membros'): ?>
+                                        <span class="detalhe-repasse">
+                                            C: R$ <?= number_format($sub['pago_coord'], 2, ',', '.') ?> ·
+                                            L: R$ <?= number_format($sub['pago_lider'], 2, ',', '.') ?> ·
+                                            M: R$ <?= number_format($sub['pago_membro'], 2, ',', '.') ?>
+                                        </span>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="num"><?= ($tipoVisao !== 'membros' && $sub['meta_votos'] > 0) ? number_format($sub['meta_votos'], 0, ',', '.') : '—' ?></td>
                                 <td class="num" style="color:#0053b3; font-size:14px;">
-                                    <?= number_format($sub['votos_obtidos'], 0, ',', '.') ?>
+                                    <?= $tipoVisao === 'membros' ? '—' : number_format($sub['votos_obtidos'], 0, ',', '.') ?>
                                 </td>
                                 <td class="num">
-                                    <?php if ($sub['pct_meta'] !== null): ?>
+                                    <?php if ($tipoVisao !== 'membros' && $sub['pct_meta'] !== null): ?>
                                         <?= number_format($sub['pct_meta'], 1, ',', '.') ?>%
                                         <span class="barra-meta">
                                             <span style="width:<?= number_format($largMetaS, 1, '.', '') ?>%;"></span>
@@ -1099,7 +1417,7 @@ ALTER TABLE liderancas    ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFA
                                     <?php endif; ?>
                                 </td>
                                 <td class="num">
-                                    <?php if ($sub['custo_por_voto'] !== null): ?>
+                                    <?php if ($tipoVisao !== 'membros' && $sub['custo_por_voto'] !== null): ?>
                                         <span class="cpv-destaque <?= $classeCpvS ?>">
                                             R$ <?= number_format($sub['custo_por_voto'], 2, ',', '.') ?>
                                         </span>
@@ -1108,9 +1426,9 @@ ALTER TABLE liderancas    ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFA
                                     <?php endif; ?>
                                 </td>
                                 <td class="num">
-                                    <?= $sub['votos_por_mil'] !== null ? number_format($sub['votos_por_mil'], 1, ',', '.') : '—' ?>
+                                    <?= ($tipoVisao !== 'membros' && $sub['votos_por_mil'] !== null) ? number_format($sub['votos_por_mil'], 1, ',', '.') : '—' ?>
                                 </td>
-                                <td class="centro"><?= $badgeHtmlS ?></td>
+                                <td class="centro"><?= $tipoVisao === 'membros' ? '—' : $badgeHtmlS ?></td>
                             </tr>
                         <?php
                             endif;
@@ -1125,16 +1443,23 @@ ALTER TABLE liderancas    ADD COLUMN valor_repassado DECIMAL(12,2) NOT NULL DEFA
                             <td colspan="4">
                                 TOTAL GERAL CONSOLIDADO (<?= count($grupos) ?> coordenador(es) · <?= $totalRegistros ?> registro(s))
                             </td>
-                            <td class="centro"><?= number_format($totalSecoes, 0, ',', '.') ?></td>
-                            <td class="num">R$ <?= number_format($totalInvestido, 2, ',', '.') ?></td>
-                            <td class="num"><?= $totalMeta > 0 ? number_format($totalMeta, 0, ',', '.') : '—' ?></td>
-                            <td class="num"><?= number_format($totalVotos, 0, ',', '.') ?></td>
-                            <td class="num"><?= $totalMeta > 0 ? number_format($pctMetaGeral, 1, ',', '.') . '%' : '—' ?></td>
+                            <td class="centro"><?= $tipoVisao === 'membros' ? '—' : number_format($totalSecoes, 0, ',', '.') ?></td>
                             <td class="num">
-                                <?= $cpvMedioGeral > 0 ? 'R$ ' . number_format($cpvMedioGeral, 2, ',', '.') : '—' ?>
+                                R$ <?= number_format($totalInvestido, 2, ',', '.') ?>
+                                <span class="detalhe-repasse">
+                                    Coord.: R$ <?= number_format($totalPagoCoord, 2, ',', '.') ?> ·
+                                    Líd.: R$ <?= number_format($totalPagoLider, 2, ',', '.') ?> ·
+                                    Memb.: R$ <?= number_format($totalPagoMembro, 2, ',', '.') ?>
+                                </span>
+                            </td>
+                            <td class="num"><?= ($tipoVisao !== 'membros' && $totalMeta > 0) ? number_format($totalMeta, 0, ',', '.') : '—' ?></td>
+                            <td class="num"><?= $tipoVisao === 'membros' ? '—' : number_format($totalVotos, 0, ',', '.') ?></td>
+                            <td class="num"><?= ($tipoVisao !== 'membros' && $totalMeta > 0) ? number_format($pctMetaGeral, 1, ',', '.') . '%' : '—' ?></td>
+                            <td class="num">
+                                <?= ($tipoVisao !== 'membros' && $cpvMedioGeral > 0) ? 'R$ ' . number_format($cpvMedioGeral, 2, ',', '.') : '—' ?>
                             </td>
                             <td class="num">
-                                <?= $totalInvestido > 0 ? number_format(($totalVotos / $totalInvestido) * 1000, 1, ',', '.') : '—' ?>
+                                <?= ($tipoVisao !== 'membros' && $totalInvestido > 0) ? number_format(($totalVotos / $totalInvestido) * 1000, 1, ',', '.') : '—' ?>
                             </td>
                             <td class="centro">—</td>
                         </tr>

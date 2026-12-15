@@ -86,9 +86,11 @@ $temExpectativaCoord     = in_array('expectativa_votos', $colunasCoord, true);
 
 $temTabMunicipio  = false;
 $temTabCoordSecao = false;
+$temTabGrupo      = false;
 try {
     $temTabMunicipio  = (bool)$pdo->query("SHOW TABLES LIKE 'coordenador_municipio'")->fetchColumn();
     $temTabCoordSecao = (bool)$pdo->query("SHOW TABLES LIKE 'coordenador_secao'")->fetchColumn();
+    $temTabGrupo      = (bool)$pdo->query("SHOW TABLES LIKE 'lideranca_membros'")->fetchColumn();
 } catch (Exception $e) { /* mantém false */ }
 
 // ============================================================
@@ -440,7 +442,10 @@ if ($mostrarLista) {
         ";
     }
 
-    // LISTA DE SEÇÕES: formato #Zzona-Ssecao, separado por vírgula
+    $colQtdGrupo = $temTabGrupo
+        ? "(SELECT COUNT(*) FROM lideranca_membros m WHERE m.lider_id = l.id AND m.ativo = 1) AS qtd_grupo,"
+        : "0 AS qtd_grupo,";
+
     $sql = "
         SELECT l.*,
             c.nome  AS coordenador_nome,
@@ -452,6 +457,8 @@ if ($mostrarLista) {
 
             (SELECT COUNT(*) FROM lider_secao ls
               WHERE ls.lider_id = l.id) AS qtd_secoes,
+
+            $colQtdGrupo
 
             $expL AS votos_esperados,
 
@@ -538,6 +545,8 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
     .btn-excluir:hover { background:#b02a37; }
     .btn-sec   { background:#fd7e14; color:#fff; font-size:12px; padding:5px 10px; }
     .btn-sec:hover { background:#d96610; }
+    .btn-grupo { background:#6f42c1; color:#fff; font-size:12px; padding:5px 10px; }
+    .btn-grupo:hover { background:#59359a; }
     .btn-salvar { background:#28a745; color:#fff; padding:10px 18px; font-size:14px; }
     .btn-salvar:hover { background:#1e7e34; }
     .btn-cancelar { background:#6c757d; color:#fff; padding:10px 18px; font-size:14px; }
@@ -591,10 +600,8 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
     .badge-pct-ruim{ background:#fdecea; color:#a71d2a; }
     .badge-coord { background:#e7f3ff; color:#0a3d62; }
     .badge-sec   { background:#fff8e1; color:#8a6d00; }
-    .badge-mun   { background:#e8f5e9; color:#1c7a34; }
     .vazio { color:#999; font-style:italic; font-size:12px; }
 
-    /* lista de seções #Z-S */
     .lista-secoes {
         font-family: 'Courier New', monospace;
         font-size:11.5px;
@@ -618,16 +625,6 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
         font-size:11px;
         font-weight:bold;
     }
-
-    .info-col {
-        font-size:12px; color:#666; margin-bottom:12px;
-        background:#fff; padding:8px 14px; border-radius:6px;
-        border-left:4px solid #17a2b8;
-        box-shadow: 0 1px 2px rgba(0,0,0,.05);
-    }
-    .info-col code { background:#f4f4f4; padding:1px 5px; border-radius:3px; }
-    .info-col .aviso { color:#856404; background:#fff3cd;
-        padding:2px 8px; border-radius:6px; font-weight:bold; margin-left:6px; }
 
     .progresso {
         background:#eee; height:8px; border-radius:4px; overflow:hidden; margin-top:4px;
@@ -660,7 +657,6 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
     .linha-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     .toggle { display:flex; align-items:center; gap:8px; }
     .toggle input { width:auto; }
-    .dica { font-size:11px; color:#888; margin-top:3px; }
     .destaque-exp { background:#fff8e1; border-left:3px solid #ffc107;
         padding:8px 12px; border-radius:4px; }
 
@@ -726,9 +722,8 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
     }
     .split .filtros-col input[type=text] {
         padding:6px 8px; border:1px solid #ccc; border-radius:4px;
-        font-size:12px; font-family:inherit;
+        font-size:12px; font-family:inherit; flex:1; min-width:100px;
     }
-    .split .filtros-col input[type=text] { flex:1; min-width:100px; }
     .split .filtros-col .input-zona { flex:0 0 90px; min-width:90px; }
     .split .lista {
         flex:1; overflow:auto; padding:8px; max-height:380px;
@@ -814,26 +809,6 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
 </div>
 
 <h1>Lideranças</h1>
-
-<p class="info-col">
-    <code>ano_campanha</code>:
-    <?php if ($temAnoCampanhaCoord): ?><strong>ok</strong>
-    <?php else: ?><span class="aviso">NÃO EXISTE</span><?php endif; ?>
-    &nbsp;·&nbsp;
-    <code>coordenador_secao</code>:
-    <?php if ($temTabCoordSecao): ?><strong>ok</strong>
-    <?php else: ?><span class="aviso">NÃO EXISTE</span><?php endif; ?>
-    &nbsp;·&nbsp;
-    <code>lider_secao.coordenador_id</code>:
-    <?php if ($temCoordEmLiderSecao): ?><strong>ok</strong>
-    <?php else: ?><span class="aviso">NÃO EXISTE — rode o SQL</span><?php endif; ?>
-    &nbsp;·&nbsp;
-    <code>expectativa_votos</code> em <code>liderancas</code>:
-    <?php if ($temExpectativaLider): ?><strong>ok</strong>
-    <?php else: ?><span class="aviso">NÃO EXISTE</span><?php endif; ?>
-    &nbsp;·&nbsp;
-    Formato das seções: <strong>#Zzona-Ssecao</strong>
-</p>
 
 <form method="get" action="cadastrar_liderancas.php" class="form-filtros" id="form-filtros">
     <label for="ano">Ano:</label>
@@ -932,7 +907,7 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
                 <th class="num" style="width:100px;">Votos</th>
                 <th class="num" style="width:80px;">Dif.</th>
                 <th class="centro" style="width:60px;">%</th>
-                <th style="width:210px;">Ações</th>
+                <th style="width:295px;">Ações</th>
             </tr>
         </thead>
         <tbody>
@@ -956,6 +931,7 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
                     else              $difCls = 'badge-zero';
                     $univ = (int)$l['universo_secoes'];
                     $minhas = (int)$l['qtd_secoes'];
+                    $qtdGrupo = (int)($l['qtd_grupo'] ?? 0);
                     $cob = $l['cobertura'];
                     ?>
                     <tr data-id="<?= (int)$l['id'] ?>">
@@ -1010,21 +986,30 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
                             <?= $pct !== null ? '<span class="badge '.$pctCls.'">'.number_format($pct,1,',','.').'%</span>' : '<span class="vazio">—</span>' ?>
                         </td>
                         <td>
-                            <button type="button" class="btn btn-sec"
-                                    data-id="<?= (int)$l['id'] ?>"
-                                    data-nome="<?= htmlspecialchars($l['nome']) ?>"
-                                    data-coordenador-id="<?= (int)$l['coordenador_id'] ?>"
-                                    data-coordenador-nome="<?= htmlspecialchars($l['coordenador_nome']) ?>">
-                                📋 Distribuir seções
-                            </button>
-                            <?php if ($__ehAdmin): ?>
-                                <button type="button" class="btn btn-editar" data-id="<?= (int)$l['id'] ?>">Editar</button>
-                            <?php endif; ?>
-                            <?php if ($isAdmin): ?>
-                                <button type="button" class="btn btn-excluir"
+                            <div style="display:flex;flex-wrap:wrap;gap:4px;">
+                                <button type="button" class="btn btn-sec"
                                         data-id="<?= (int)$l['id'] ?>"
-                                        data-nome="<?= htmlspecialchars($l['nome']) ?>">Excluir</button>
-                            <?php endif; ?>
+                                        data-nome="<?= htmlspecialchars($l['nome']) ?>"
+                                        data-coordenador-id="<?= (int)$l['coordenador_id'] ?>"
+                                        data-coordenador-nome="<?= htmlspecialchars($l['coordenador_nome']) ?>">
+                                    📋 Seções (<?= $minhas ?>)
+                                </button>
+
+                                <a href="lideranca_grupo.php?lider_id=<?= (int)$l['id'] ?>"
+                                   target="_blank" rel="noopener noreferrer"
+                                   class="btn btn-grupo">
+                                    👥 Grupo (<?= $qtdGrupo ?>)
+                                </a>
+
+                                <?php if ($__ehAdmin): ?>
+                                    <button type="button" class="btn btn-editar" data-id="<?= (int)$l['id'] ?>">Editar</button>
+                                <?php endif; ?>
+                                <?php if ($isAdmin): ?>
+                                    <button type="button" class="btn btn-excluir"
+                                            data-id="<?= (int)$l['id'] ?>"
+                                            data-nome="<?= htmlspecialchars($l['nome']) ?>">Excluir</button>
+                                <?php endif; ?>
+                            </div>
                         </td>
                     </tr>
                 <?php endforeach; ?>
@@ -1134,7 +1119,6 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
                 </span>
             </div>
 
-            <!-- PREVIEW DAS SEÇÕES ATRIBUÍDAS -->
             <div id="secoes-preview-wrap" style="display:none;">
                 <div style="font-size:11.5px;color:#666;margin-bottom:4px;">
                     <b>Seções atribuídas a esta liderança:</b>
@@ -1210,9 +1194,6 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
 <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/i18n/pt-BR.js"></script>
 
 <script>
-    /* ============================================================
-       FILTROS (Ano / Candidato)
-       ============================================================ */
     function mudarAno(form) {
         if (form.candidato)   form.candidato.value   = '0';
         if (form.coordenador) form.coordenador.value = '0';
@@ -1223,9 +1204,6 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
         form.submit();
     }
 
-    /* ============================================================
-       DADOS
-       ============================================================ */
     const LIDERANCAS  = <?= json_encode($liderancas, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const TEM_EXP     = <?= $temExpectativaLider ? 'true' : 'false' ?>;
     const TEM_SEC     = <?= $temCoordEmLiderSecao ? 'true' : 'false' ?>;
@@ -1237,19 +1215,16 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
             m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
     }
 
-    /* Monta a string #Zzona-Ssecao, separada por vírgulas */
     function montarListaSecoes(lista) {
         if (!lista || !lista.length) return '';
         return lista.map(s => '#Z' + s.numeroZona + '-S' + s.numeroSecao).join(', ');
     }
 
-    /* Formata um único item */
     function fmtSecao(s) {
         return '#Z' + s.numeroZona + '-S' + s.numeroSecao;
     }
 
     (function () {
-        /* ================== MODAL LIDERANÇA ================== */
         const $modal   = jQuery('#modal');
         const $form    = jQuery('#form-lider');
         const $titulo  = jQuery('#modal-titulo');
@@ -1567,7 +1542,6 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
                 carregarAtribuidas();
             });
         });
-
     })();
 </script>
 

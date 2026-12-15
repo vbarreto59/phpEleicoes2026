@@ -501,31 +501,9 @@ $totalPct = $totalEsperado > 0
 </div>
 
 <h1>Ranking de Coordenadores</h1>
-<div class="subtitulo">
-    Compara a <strong>expectativa de votos do coordenador</strong>
-    com os <strong>votos reais nas urnas</strong> das seções sob sua coordenação
-    (<code>coordenador_secao</code>).
-</div>
 
-<p class="info-col">
-    Coluna de votos: <code><?= htmlspecialchars($COL_VOTOS) ?></code>
-    &nbsp;·&nbsp;
-    <code>coordenador_secao</code>:
-    <?php if ($temCoordSecao): ?>
-        <strong>existe</strong>
-    <?php else: ?>
-        <span class="aviso">não existe — usando lider_secao</span>
-    <?php endif; ?>
-    &nbsp;·&nbsp;
-    <code>expectativa_votos</code> em <code>coordenadores</code>:
-    <?php if ($temExpectativaCoord): ?>
-        <strong>existe</strong>
-    <?php else: ?>
-        <span class="aviso">NÃO EXISTE — esperado = 0</span>
-    <?php endif; ?>
-    &nbsp;·&nbsp;
-    Formato de seções: <strong>#Zzona-Ssecao</strong>
-</p>
+
+
 
 <!-- ============================================================
      FILTROS
@@ -574,8 +552,7 @@ $totalPct = $totalEsperado > 0
 <?php if (!$mostrarLista): ?>
 
     <div class="msg-aviso">
-        ⚠️ Selecione o <strong>ano da campanha</strong> e o <strong>candidato</strong>
-        para visualizar o ranking de coordenadores.
+
     </div>
 
 <?php elseif (!$coordenadores): ?>

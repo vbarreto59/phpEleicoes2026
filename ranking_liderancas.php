@@ -492,31 +492,9 @@ $totalPct = $totalEsperado > 0
 </div>
 
 <h1>Ranking de Lideranças</h1>
-<div class="subtitulo">
-    <strong>Drill-down</strong> do ranking de coordenadores.
-    Compara a <strong>expectativa</strong> de cada liderança com os
-    <strong>votos reais nas urnas</strong> das seções sob sua responsabilidade.
-</div>
 
-<p class="info-col">
-    Coluna de votos: <code><?= htmlspecialchars($COL_VOTOS) ?></code>
-    &nbsp;·&nbsp;
-    <code>lider_secao</code>:
-    <?php if ($temLiderSecao): ?>
-        <strong>existe</strong>
-    <?php else: ?>
-        <span class="aviso">não existe — urnas = 0</span>
-    <?php endif; ?>
-    &nbsp;·&nbsp;
-    <code>expectativa_votos</code> em <code>liderancas</code>:
-    <?php if ($temExpectativaLider): ?>
-        <strong>existe</strong>
-    <?php else: ?>
-        <span class="aviso">NÃO EXISTE — esperado = 0</span>
-    <?php endif; ?>
-    &nbsp;·&nbsp;
-    Formato de seções: <strong>#Zzona-Ssecao</strong>
-</p>
+
+
 
 <!-- ============================================================
      FILTROS
@@ -585,10 +563,6 @@ $totalPct = $totalEsperado > 0
 
 <?php if (!$mostrarLista): ?>
 
-    <div class="msg-aviso">
-        ⚠️ Selecione o <strong>ano da campanha</strong> e o <strong>candidato</strong>
-        para visualizar o ranking de lideranças.
-    </div>
 
 <?php elseif (!$liderancas): ?>
 
