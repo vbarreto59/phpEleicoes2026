@@ -317,7 +317,7 @@ $totalPct = $totalEsperado > 0
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Ranking de Lideranças</title>
+<title>Listagem de Lideranças</title>
 <style>
     body { font-family: Arial, sans-serif; margin: 20px; background:#f7f7f7; color:#333; }
     h1 { color:#333; margin-bottom:4px; }
@@ -491,7 +491,7 @@ $totalPct = $totalEsperado > 0
     <?php endif; ?>
 </div>
 
-<h1>Ranking de Lideranças</h1>
+<h1>Listagem de Lideranças</h1>
 
 
 

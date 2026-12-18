@@ -995,7 +995,7 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
                                     📋 Seções (<?= $minhas ?>)
                                 </button>
 
-                                <a href="lideranca_grupo.php?lider_id=<?= (int)$l['id'] ?>"
+                                <a href="lideranca_grupo_planilha.php?lider_id=<?= (int)$l['id'] ?>"
                                    target="_blank" rel="noopener noreferrer"
                                    class="btn btn-grupo">
                                     👥 Grupo (<?= $qtdGrupo ?>)

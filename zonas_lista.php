@@ -231,10 +231,10 @@ $linhas = $stmt->fetchAll();
 // ============================================================
 // TOTAIS / KPIs
 // ============================================================
-$totalZonas   = count($linhas);
-$totalSecoes  = 0;
-$totalVotos   = 0;
-$maxVotos     = 0;
+$totalZonas    = count($linhas);
+$totalSecoes   = 0;
+$totalVotos    = 0;
+$maxVotos      = 0;
 $municipiosSet = [];
 
 foreach ($linhas as $l) {
@@ -292,7 +292,11 @@ if ($ano !== '' && (int)$ano > 0) {
     h1 { color:#333; margin-bottom:6px; }
     h2 { margin-top:30px; }
 
-    .link-voltar { display:inline-block; margin-bottom:15px; color:#0069d9; text-decoration:none; }
+    .topo-acoes {
+        display:flex; justify-content:space-between; align-items:center;
+        flex-wrap:wrap; gap:10px; margin-bottom:15px;
+    }
+    .link-voltar { color:#0069d9; text-decoration:none; margin-right:14px; }
     .link-voltar:hover { text-decoration:underline; }
 
     /* Card do usuário logado */
@@ -386,6 +390,7 @@ if ($ano !== '' && (int)$ano > 0) {
     tr:nth-child(even) { background:#f2f2f2; }
     tfoot td { font-weight:bold; background:#e6f0fa; }
     .num { text-align:right; }
+    .centro { text-align:center; }
     .coord { font-family: monospace; font-size:12px; white-space:nowrap; }
     .coord .vazio { color:#b94a48; font-style:italic; font-family: Arial, sans-serif; }
     .endereco { font-size:13px; color:#555; line-height:1.3; }
@@ -400,6 +405,26 @@ if ($ano !== '' && (int)$ano > 0) {
         display:inline-block; background:#0069d9; color:#fff;
         padding:3px 12px; border-radius:12px; font-weight:bold; font-size:14px;
         font-family: monospace; letter-spacing:1px;
+    }
+
+    /* Botão Ver Seções */
+    .btn-secoes {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        background: #17a2b8;
+        color: #fff;
+        text-decoration: none;
+        padding: 5px 10px;
+        border-radius: 5px;
+        font-size: 12px;
+        font-weight: bold;
+        white-space: nowrap;
+        transition: background .15s;
+    }
+    .btn-secoes:hover {
+        background: #138496;
+        color: #fff;
     }
 
     /* Municípios da zona (tags) */
@@ -480,7 +505,12 @@ if ($ano !== '' && (int)$ano > 0) {
 </head>
 <body>
 
-<a href="consultar.php" class="link-voltar">&larr; Voltar para a consulta</a>
+<div class="topo-acoes">
+    <div>
+        <a href="consultar.php" class="link-voltar">&larr; Voltar para a consulta</a>
+        <a href="zona_secoes.php" class="link-voltar">🏫 Buscar locais / seções de votação</a>
+    </div>
+</div>
 
 <!-- ============================================================
      CARD DO USUÁRIO LOGADO
@@ -509,7 +539,6 @@ if ($ano !== '' && (int)$ano > 0) {
     Lista as zonas eleitorais com a quantidade de seções e o total de votos.
     Cada zona pode abranger <strong>vários municípios</strong> — todos são listados.
     Zonas formatadas com <strong>3 dígitos</strong> (ex.: <code>001</code>).
-    Sem mapa.
 </div>
 
 <form method="get" action="zonas_lista.php" id="form-filtros">
@@ -698,7 +727,8 @@ if ($temFiltro):
                 <th class="num" style="width:90px;">Seções</th>
                 <th class="num" style="width:110px;">Votos</th>
                 <th class="num" style="width:90px;">% do total</th>
-                <th style="width:140px;">Proporção</th>
+                <th style="width:130px;">Proporção</th>
+                <th class="centro" style="width:125px;">Ações</th>
             </tr>
         </thead>
         <tbody>
@@ -720,6 +750,15 @@ if ($temFiltro):
                     'min_secoes' => $minSecoes,
                     'ordem'      => $ordem,
                 ];
+
+                // Parâmetros para abrir a página de seções desta zona
+                $paramsSecoes = [
+                    'zona'      => (int)$l['numeroZona'],
+                    'ano'       => $ano,
+                    'municipio' => $municipio,
+                    'candidato' => $candidato,
+                ];
+                $urlSecoes = 'zona_secoes.php?' . http_build_query(array_filter($paramsSecoes, fn($v) => $v !== '' && $v !== null));
 
                 // Dados da 1ª seção
                 $temRefSecao = !empty($l['primeira_secao_num']);
@@ -812,6 +851,11 @@ if ($temFiltro):
                             <span style="width: <?= number_format($largura, 2, '.', '') ?>%"></span>
                         </span>
                     </td>
+                    <td class="centro">
+                        <a href="<?= htmlspecialchars($urlSecoes) ?>" target="_blank" rel="noopener noreferrer" class="btn-secoes" title="Listar todas as seções e locais da Zona <?= fmtZona3($l['numeroZona']) ?>">
+                            🏫 Ver seções
+                        </a>
+                    </td>
                 </tr>
             <?php endforeach; ?>
         </tbody>
@@ -821,6 +865,7 @@ if ($temFiltro):
                 <td class="num"><?= number_format($totalSecoes, 0, ',', '.') ?></td>
                 <td class="num"><?= number_format($totalVotos, 0, ',', '.') ?></td>
                 <td class="num">100,00%</td>
+                <td></td>
                 <td></td>
             </tr>
         </tfoot>

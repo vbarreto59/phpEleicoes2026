@@ -319,7 +319,7 @@ $totalPct = $totalEsperado > 0
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Ranking de Coordenadores</title>
+<title>Listagem de Coordenadores</title>
 <style>
     body { font-family: Arial, sans-serif; margin: 20px; background:#f7f7f7; color:#333; }
     h1 { color:#333; margin-bottom:4px; }
@@ -500,7 +500,7 @@ $totalPct = $totalEsperado > 0
     <?php endif; ?>
 </div>
 
-<h1>Ranking de Coordenadores</h1>
+<h1>Listagem de Coordenadores</h1>
 
 
 

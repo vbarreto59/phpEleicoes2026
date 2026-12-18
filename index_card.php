@@ -264,6 +264,10 @@ $__iconeAmb  = $__ehLocal ? '🖥' : '🌐';
             border-bottom: 2px solid #ffffff;
             z-index: 2;
         }
+        .tab-btn[data-tab="candidatos"].active {
+            color: #0f766e;
+            border-top: 3px solid #0d9488;
+        }
         .tab-btn[data-tab="geral"].active {
             color: #0069d9;
             border-top: 3px solid #0069d9;
@@ -404,6 +408,10 @@ $__iconeAmb  = $__ehLocal ? '🖥' : '🌐';
         }
 
         /* Variações de cor por grupo */
+        .grupo-candidatos .menu-card { border-top-color: #0d9488; }
+        .grupo-candidatos .menu-card .card-icone { background: #e6f7f5; }
+        .grupo-candidatos .menu-card .card-codigo { color: #0f766e; }
+
         .grupo-equipe .menu-card { border-top-color: #28a745; }
         .grupo-equipe .menu-card .card-icone { background: #eaf7ed; }
         .grupo-equipe .menu-card .card-codigo { color: #1e7e34; }
@@ -557,24 +565,24 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
 
     <!-- BARRA DE ABAS -->
     <nav class="tabs-nav" role="tablist">
-        <button type="button" class="tab-btn active" data-tab="equipe" role="tab" aria-selected="true">
+        <button type="button" class="tab-btn active" data-tab="candidatos" role="tab" aria-selected="true">
+            <span>🧑 Candidatos</span>
+            <span class="tab-badge">1</span>
+        </button>
+
+        <button type="button" class="tab-btn" data-tab="equipe" role="tab" aria-selected="false">
             <span>👥 Coordenadores e Lideranças</span>
             <span class="tab-badge">7</span>
         </button>
 
         <button type="button" class="tab-btn" data-tab="geral" role="tab" aria-selected="false">
-            <span>📋 Geral</span>
+            <span>📋 Votação</span>
             <span class="tab-badge">6</span>
         </button>
 
         <button type="button" class="tab-btn" data-tab="zonas" role="tab" aria-selected="false">
             <span>🗳️ Cadastro de Zonas</span>
             <span class="tab-badge">5</span>
-        </button>
-
-        <button type="button" class="tab-btn" data-tab="secoes" role="tab" aria-selected="false">
-            <span>📋 Cadastro de Seções</span>
-            <span class="tab-badge">1</span>
         </button>
 
         <?php if ($__mostrarAdmin): ?>
@@ -588,49 +596,21 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
     <!-- CONTEÚDO DAS ABAS -->
     <div class="tabs-container">
 
-        <!-- ABA 1: EQUIPE -->
-        <section id="tab-equipe" class="tab-pane grupo-equipe active" role="tabpanel">
+        <!-- ABA 0: CANDIDATOS -->
+        <section id="tab-candidatos" class="tab-pane grupo-candidatos active" role="tabpanel">
             <div class="cards-grid">
-                <a href="ranking_coordenadores.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                    <span class="card-icone">🏆</span>
+                <a href="lista_candidatos.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">🧑</span>
                     <div class="card-info">
-                        <span class="card-codigo">C1</span>
-                        <span class="card-titulo">Relatório de Coordenadores</span>
-                    </div>
-                </a>
-
-                <a href="relatorio_liderancas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                    <span class="card-icone">🥇</span>
-                    <div class="card-info">
-                        <span class="card-codigo">C2</span>
-                        <span class="card-titulo">Relatório de Lideranças</span>
-                    </div>
-                </a>
-
-                <a href="ranking_liderancas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                    <span class="card-icone">🥇</span>
-                    <div class="card-info">
-                        <span class="card-codigo">C3</span>
-                        <span class="card-titulo">Relatório de Grupos</span>
-                    </div>
-                </a>
-
-                <a href="mapa_calor_equipe.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                    <span class="card-icone">🗺️</span>
-                    <div class="card-info">
-                        <span class="card-codigo">C4</span>
-                        <span class="card-titulo">Mapa de Calor da Equipe</span>
-                    </div>
-                </a>
-
-                <a href="relatorio_desempenho.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                    <span class="card-icone">📊</span>
-                    <div class="card-info">
-                        <span class="card-codigo">C5</span>
-                        <span class="card-titulo">Relatório de Desempenho</span>
+                        <span class="card-codigo">CD1</span>
+                        <span class="card-titulo">Lista de Candidatos</span>
                     </div>
                 </a>
             </div>
+        </section>
+
+        <!-- ABA 1: EQUIPE -->
+        <section id="tab-equipe" class="tab-pane grupo-equipe" role="tabpanel">
 
             <!-- SUBSEÇÃO: CADASTROS -->
             <div class="subsecao">
@@ -652,6 +632,40 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
                         </div>
                     </a>
                 </div>
+            </div><br>
+
+            <div class="cards-grid">
+                <a href="ranking_coordenadores.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">🏆</span>
+                    <div class="card-info">
+                        <span class="card-codigo">C1</span>
+                        <span class="card-titulo">Listagem de Coordenadores</span>
+                    </div>
+                </a>
+
+                <a href="relatorio_liderancas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">🥇</span>
+                    <div class="card-info">
+                        <span class="card-codigo">C2</span>
+                        <span class="card-titulo">Listagem de Lideranças</span>
+                    </div>
+                </a>
+
+                <a href="relatorio_desempenho.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">📊</span>
+                    <div class="card-info">
+                        <span class="card-codigo">C3</span>
+                        <span class="card-titulo">Relatório de Desempenho</span>
+                    </div>
+                </a>
+
+                <a href="mapa_calor_equipe.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">🗺️</span>
+                    <div class="card-info">
+                        <span class="card-codigo">C4</span>
+                        <span class="card-titulo">Mapa de Calor da Equipe</span>
+                    </div>
+                </a>
             </div>
         </section>
 
@@ -682,18 +696,12 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
                     </div>
                 </a>
 
-                <a href="comparar_colunas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                    <span class="card-icone">📊</span>
-                    <div class="card-info">
-                        <span class="card-codigo">G4</span>
-                        <span class="card-titulo">Votos 3 Candidatos</span>
-                    </div>
-                </a>
+
 
                 <a href="mapa_municipios.php" target="_blank" rel="noopener noreferrer" class="menu-card">
                     <span class="card-icone">📊</span>
                     <div class="card-info">
-                        <span class="card-codigo">G5</span>
+                        <span class="card-codigo">G4</span>
                         <span class="card-titulo">Votos Mapa por Município</span>
                     </div>
                 </a>
@@ -701,7 +709,7 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
                 <a href="mapa_calor_dois_v2.php" target="_blank" rel="noopener noreferrer" class="menu-card">
                     <span class="card-icone">🔥</span>
                     <div class="card-info">
-                        <span class="card-codigo">G6</span>
+                        <span class="card-codigo">G5</span>
                         <span class="card-titulo">Mapa Comparativo 2 Candidatos</span>
                     </div>
                 </a>
@@ -711,19 +719,19 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
         <!-- ABA 3: ZONAS -->
         <section id="tab-zonas" class="tab-pane grupo-zonas" role="tabpanel">
             <div class="cards-grid">
-                <a href="zonas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
-                    <span class="card-icone">👁️</span>
-                    <div class="card-info">
-                        <span class="card-codigo">Z1</span>
-                        <span class="card-titulo">Zonas com Mapa</span>
-                    </div>
-                </a>
-
                 <a href="zonas_lista.php" target="_blank" rel="noopener noreferrer" class="menu-card">
                     <span class="card-icone">👁️</span>
                     <div class="card-info">
+                        <span class="card-codigo">Z1</span>
+                        <span class="card-titulo">Pesquisar Zonas, Seções e Locais</span>
+                    </div>
+                </a>
+
+                <a href="zonas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">👁️</span>
+                    <div class="card-info">
                         <span class="card-codigo">Z2</span>
-                        <span class="card-titulo">Zonas - Listagem</span>
+                        <span class="card-titulo">Zonas com Mapa</span>
                     </div>
                 </a>
 
@@ -823,30 +831,25 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
                         <span class="card-icone">💰</span>
                         <div class="card-info">
                             <span class="card-codigo">F1 · Financeiro</span>
-                            <span class="card-titulo">Repasses Financeiros</span>
+                            <span class="card-titulo">+Repasses Financeiros</span>
                         </div>
                     </a>
-
 
                     <a href="pagamentos_equipe.php" target="_blank" rel="noopener noreferrer" class="menu-card card-financeiro">
                         <span class="card-icone">📈</span>
                         <div class="card-info">
                             <span class="card-codigo">F2 · Financeiro</span>
-                            <span class="card-titulo">Financeiro Equipes</span>
+                            <span class="card-titulo">+Financeiro Equipes</span>
                         </div>
                     </a>
-
 
                     <a href="relatorio_desempenho_fin.php" target="_blank" rel="noopener noreferrer" class="menu-card card-financeiro">
                         <span class="card-icone">📈</span>
                         <div class="card-info">
                             <span class="card-codigo">F3 · Financeiro</span>
-                            <span class="card-titulo">Desempenho Financeiro</span>
+                            <span class="card-titulo">Análise Financeira</span>
                         </div>
                     </a>
-
-
-                    
                 </div>
             </div>
         </section>
