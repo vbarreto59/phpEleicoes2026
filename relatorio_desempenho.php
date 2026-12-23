@@ -1,6 +1,6 @@
 <?php
 // ------------------------------------------------------------
-// relatorio_desempenho.php
+// relatorio_desempenho.php — Ajustado para Equipes, Membros e Urnas x Meta
 // ------------------------------------------------------------
 require_once __DIR__ . '/conn_eleicoes.php';
 require_once __DIR__ . '/auth.php';
@@ -101,10 +101,30 @@ $temCoordSecao = false;
 try { $pdo->query("SELECT 1 FROM lider_secao LIMIT 1");     $temLiderSecao = true; } catch (Exception $e) {}
 try { $pdo->query("SELECT 1 FROM coordenador_secao LIMIT 1"); $temCoordSecao = true; } catch (Exception $e) {}
 
-// ---------- tabela de membros dos grupos das lideranças ----------
+// ---------- tabela de equipes das lideranças ----------
+$temTabelaEquipes = (bool)$pdo->query("SHOW TABLES LIKE 'lideranca_equipes'")->fetchColumn();
+$colsEquipes      = [];
+if ($temTabelaEquipes) {
+    foreach ($pdo->query("SHOW COLUMNS FROM lideranca_equipes") as $c) {
+        $colsEquipes[] = $c['Field'];
+    }
+}
+
+// ---------- tabela de seções das equipes (opcional) ----------
+$tabEquipeSecao = null;
+foreach (['lideranca_equipe_secao', 'equipe_secao'] as $candTab) {
+    if ($pdo->query("SHOW TABLES LIKE '$candTab'")->fetchColumn()) {
+        $tabEquipeSecao = $candTab;
+        break;
+    }
+}
+$temTabMembroSecao = (bool)$pdo->query("SHOW TABLES LIKE 'lideranca_membro_secao'")->fetchColumn();
+
+// ---------- tabela de membros dos grupos/equipes das lideranças ----------
 $temTabelaMembros  = false;
 $colsMembros       = [];
 $colLiderFkMembro  = null;
+$temColEquipe      = false;
 try {
     foreach ($pdo->query("SHOW COLUMNS FROM lideranca_membros") as $c) {
         $colsMembros[] = $c['Field'];
@@ -117,6 +137,7 @@ try {
                 break;
             }
         }
+        $temColEquipe = ($temTabelaEquipes && in_array('equipe_id', $colsMembros, true));
     }
 } catch (Exception $e) {
     $temTabelaMembros = false;
@@ -222,29 +243,17 @@ if ($filtroLider > 0) {
 // FILTRO PADRONIZADO DE VOTOS DO CANDIDATO
 // ============================================================
 function filtroCandVotos(string $aliasCoord, string $colVotos, bool $temTipo, bool $temCargo): string {
-    $f  = " AND v.numero = {$aliasCoord}.numero_candidato ";
-    $f .= " AND v.ano    = {$aliasCoord}.ano_campanha ";
-    $f .= " AND v.nomeCandidatoResp <> '' ";
-    if ($temTipo)  $f .= " AND v.cdTipoVotavel = 1 ";
-    if ($temCargo) {
-        $f .= " AND v.cargoPergunta = (
-                    SELECT v2.cargoPergunta FROM votos v2
-                     WHERE v2.numero = {$aliasCoord}.numero_candidato
-                       AND v2.ano    = {$aliasCoord}.ano_campanha
-                       AND v2.nomeCandidatoResp <> ''
-                     GROUP BY v2.cargoPergunta
-                     ORDER BY SUM(v2.`$colVotos`) DESC
-                     LIMIT 1
-                 ) ";
-    }
-    return $f;
+    return " AND v.numero = {$aliasCoord}.numero_candidato "
+         . " AND v.ano    = {$aliasCoord}.ano_campanha ";
 }
 
 // ============================================================
-// 1) LIDERANÇAS E MEMBROS DOS GRUPOS
+// 1) LIDERANÇAS, EQUIPES E MEMBROS
 // ============================================================
 $liderancas       = [];
+$equipesPorLider  = [];
 $membrosPorLider  = [];
+$totalEquipesAll  = 0;
 $totalMembrosAll  = 0;
 
 if ($mostrarLista) {
@@ -294,44 +303,117 @@ if ($mostrarLista) {
     $stmt->execute($params);
     $liderancas = $stmt->fetchAll();
 
-    // Carrega os membros vinculados às lideranças exibidas
-    if ($temTabelaMembros && $colLiderFkMembro !== null && !empty($liderancas)) {
-        $idsLideres = array_map(fn($item) => (int)$item['id'], $liderancas);
+    if (!empty($liderancas)) {
+        $idsLideres   = array_map(fn($item) => (int)$item['id'], $liderancas);
         $placeholders = implode(',', array_fill(0, count($idsLideres), '?'));
 
-        $selNome   = in_array('nome', $colsMembros, true) ? 'nome' : "CONCAT('Membro #', id) AS nome";
-        $selApel   = in_array('apelido', $colsMembros, true) ? 'apelido' : "NULL AS apelido";
-        $selTel    = in_array('telefone', $colsMembros, true) ? 'telefone'
-                   : (in_array('celular', $colsMembros, true) ? 'celular AS telefone' : "NULL AS telefone");
-        $selBairro = in_array('bairro', $colsMembros, true) ? 'bairro' : "NULL AS bairro";
-        $selFuncao = in_array('funcao', $colsMembros, true) ? 'funcao'
-                   : (in_array('papel', $colsMembros, true) ? 'papel AS funcao' : "NULL AS funcao");
-        $selExpM   = in_array('expectativa_votos', $colsMembros, true) ? 'COALESCE(expectativa_votos, 0) AS expectativa_votos' : "0 AS expectativa_votos";
-        $selAtivoM = in_array('ativo', $colsMembros, true) ? 'COALESCE(ativo, 1) AS ativo' : "1 AS ativo";
+        // Carrega as EQUIPES das lideranças exibidas (com qtd de seções e votos nas urnas)
+        if ($temTabelaEquipes) {
+            $selRespId   = in_array('responsavel_membro_id', $colsEquipes, true) ? 'e.responsavel_membro_id' : 'NULL AS responsavel_membro_id';
+            $joinResp    = ($temTabelaMembros && in_array('responsavel_membro_id', $colsEquipes, true))
+                ? "LEFT JOIN lideranca_membros resp ON resp.id = e.responsavel_membro_id"
+                : "";
+            $selRespNome = ($temTabelaMembros && in_array('responsavel_membro_id', $colsEquipes, true))
+                ? "resp.nome AS responsavel_nome"
+                : "NULL AS responsavel_nome";
+            $selDescEq   = in_array('descricao', $colsEquipes, true) ? 'e.descricao' : 'NULL AS descricao';
+            $selAtivoEq  = in_array('ativo', $colsEquipes, true) ? 'COALESCE(e.ativo, 1) AS ativo' : '1 AS ativo';
 
-        $orderMembro = in_array('ativo', $colsMembros, true) ? "ativo DESC, nome ASC" : "nome ASC";
+            // Subconsultas de seções e votos nas urnas atribuídos à equipe
+            if ($tabEquipeSecao !== null) {
+                $subEqSecoes = "
+                    (SELECT COUNT(*) FROM `$tabEquipeSecao` es WHERE es.equipe_id = e.id) AS qtd_secoes_equipe,
+                    (SELECT COALESCE(SUM(v.`$COL_VOTOS`), 0)
+                       FROM votos v
+                      WHERE 1=1 $filtroCandVotos
+                        AND EXISTS (
+                            SELECT 1 FROM `$tabEquipeSecao` es
+                             WHERE es.equipe_id = e.id
+                               AND es.numeroZona = v.numeroZona
+                               AND es.numeroSecao = v.numeroSecao
+                        )) AS votos_urnas_equipe
+                ";
+            } elseif ($temTabMembroSecao && $temColEquipe) {
+                $subEqSecoes = "
+                    (SELECT COUNT(DISTINCT CONCAT(lms.numeroZona, '_', lms.numeroSecao))
+                       FROM lideranca_membro_secao lms
+                       JOIN lideranca_membros m2 ON m2.id = lms.membro_id
+                      WHERE m2.equipe_id = e.id) AS qtd_secoes_equipe,
+                    (SELECT COALESCE(SUM(v.`$COL_VOTOS`), 0)
+                       FROM votos v
+                      WHERE 1=1 $filtroCandVotos
+                        AND EXISTS (
+                            SELECT 1 FROM lideranca_membro_secao lms
+                            JOIN lideranca_membros m2 ON m2.id = lms.membro_id
+                             WHERE m2.equipe_id = e.id
+                               AND lms.numeroZona = v.numeroZona
+                               AND lms.numeroSecao = v.numeroSecao
+                        )) AS votos_urnas_equipe
+                ";
+            } else {
+                $subEqSecoes = "
+                    0 AS qtd_secoes_equipe,
+                    0 AS votos_urnas_equipe
+                ";
+            }
 
-        $sqlMembros = "
-            SELECT id,
-                   `$colLiderFkMembro` AS lider_fk,
-                   $selNome,
-                   $selApel,
-                   $selTel,
-                   $selBairro,
-                   $selFuncao,
-                   $selExpM,
-                   $selAtivoM
-              FROM lideranca_membros
-             WHERE `$colLiderFkMembro` IN ($placeholders)
-             ORDER BY $orderMembro
-        ";
-        $stmtM = $pdo->prepare($sqlMembros);
-        $stmtM->execute($idsLideres);
+            $sqlEq = "
+                SELECT e.id, e.lider_id, e.nome, $selDescEq, $selAtivoEq, $selRespId, $selRespNome,
+                       $subEqSecoes
+                  FROM lideranca_equipes e
+                  INNER JOIN liderancas l ON l.id = e.lider_id
+                  INNER JOIN coordenadores c ON c.id = l.coordenador_id
+                  $joinResp
+                 WHERE e.lider_id IN ($placeholders)
+                 ORDER BY e.nome ASC
+            ";
+            $stmtEq = $pdo->prepare($sqlEq);
+            $stmtEq->execute($idsLideres);
+            foreach ($stmtEq->fetchAll() as $eqRow) {
+                $equipesPorLider[(int)$eqRow['lider_id']][] = $eqRow;
+                $totalEquipesAll++;
+            }
+        }
 
-        foreach ($stmtM->fetchAll() as $mRow) {
-            $lidFk = (int)$mRow['lider_fk'];
-            $membrosPorLider[$lidFk][] = $mRow;
-            $totalMembrosAll++;
+        // Carrega os MEMBROS vinculados às lideranças exibidas
+        if ($temTabelaMembros && $colLiderFkMembro !== null) {
+            $selNome   = in_array('nome', $colsMembros, true) ? 'nome' : "CONCAT('Membro #', id) AS nome";
+            $selApel   = in_array('apelido', $colsMembros, true) ? 'apelido' : "NULL AS apelido";
+            $selTel    = in_array('telefone', $colsMembros, true) ? 'telefone'
+                       : (in_array('celular', $colsMembros, true) ? 'celular AS telefone' : "NULL AS telefone");
+            $selBairro = in_array('bairro', $colsMembros, true) ? 'bairro'
+                       : (in_array('comunidade_bairro', $colsMembros, true) ? 'comunidade_bairro AS bairro' : "NULL AS bairro");
+            $selFuncao = in_array('funcao', $colsMembros, true) ? 'funcao'
+                       : (in_array('papel', $colsMembros, true) ? 'papel AS funcao' : "NULL AS funcao");
+            $selExpM   = in_array('expectativa_votos', $colsMembros, true) ? 'COALESCE(expectativa_votos, 0) AS expectativa_votos' : "0 AS expectativa_votos";
+            $selAtivoM = in_array('ativo', $colsMembros, true) ? 'COALESCE(ativo, 1) AS ativo' : "1 AS ativo";
+            $selEqId   = $temColEquipe ? 'equipe_id' : 'NULL AS equipe_id';
+
+            $orderMembro = in_array('ativo', $colsMembros, true) ? "ativo DESC, nome ASC" : "nome ASC";
+
+            $sqlMembros = "
+                SELECT id,
+                       `$colLiderFkMembro` AS lider_fk,
+                       $selEqId,
+                       $selNome,
+                       $selApel,
+                       $selTel,
+                       $selBairro,
+                       $selFuncao,
+                       $selExpM,
+                       $selAtivoM
+                  FROM lideranca_membros
+                 WHERE `$colLiderFkMembro` IN ($placeholders)
+                 ORDER BY $orderMembro
+            ";
+            $stmtM = $pdo->prepare($sqlMembros);
+            $stmtM->execute($idsLideres);
+
+            foreach ($stmtM->fetchAll() as $mRow) {
+                $lidFk = (int)$mRow['lider_fk'];
+                $membrosPorLider[$lidFk][] = $mRow;
+                $totalMembrosAll++;
+            }
         }
     }
 }
@@ -340,13 +422,15 @@ foreach ($liderancas as &$l) {
     $lidId = (int)$l['id'];
     $esp   = (int)($l['expectativa_votos'] ?? 0);
     $urn   = (int)($l['votos_urnas'] ?? 0);
-    $l['esperado']  = $esp;
-    $l['urnas']     = $urn;
-    $l['diferenca'] = $urn - $esp;
-    $l['pct']       = $esp > 0 ? round(($urn / $esp) * 100, 1) : null;
-    $l['situacao']  = classificarSituacao($esp, $urn);
-    $l['membros']   = $membrosPorLider[$lidId] ?? [];
-    $l['qtd_membros'] = count($l['membros']);
+    $l['esperado']          = $esp;
+    $l['urnas']             = $urn;
+    $l['diferenca']         = $urn - $esp;
+    $l['pct']               = $esp > 0 ? round(($urn / $esp) * 100, 1) : null;
+    $l['situacao']          = classificarSituacao($esp, $urn);
+    $l['equipes']           = $equipesPorLider[$lidId] ?? [];
+    $l['qtd_equipes']       = count($l['equipes']);
+    $l['membros']           = $membrosPorLider[$lidId] ?? [];
+    $l['qtd_membros']       = count($l['membros']);
     $l['soma_meta_membros'] = array_sum(array_map(fn($m) => (int)($m['expectativa_votos'] ?? 0), $l['membros']));
 }
 unset($l);
@@ -445,6 +529,7 @@ unset($c);
 $tot = [
     'coords' => count($coordenadores), 'coords_ativos' => 0,
     'liderancas' => count($liderancas), 'liderancas_ativas' => 0,
+    'equipes' => $totalEquipesAll,
     'membros' => $totalMembrosAll,
     'esperado' => 0, 'urnas' => 0,
     'acima' => 0, 'meta' => 0, 'quase' => 0, 'abaixo' => 0, 'sem' => 0,
@@ -587,7 +672,6 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
     .kpi.laranja { border-left-color:#fd7e14; } .kpi.laranja .valor { color:#fd7e14; }
     .kpi.teal    { border-left-color:#17a2b8; } .kpi.teal .valor  { color:#17a2b8; }
     .kpi.vermelho{ border-left-color:#dc3545; } .kpi.vermelho .valor { color:#dc3545; }
-    .kpi.amarelo { border-left-color:#ffc107; } .kpi.amarelo .valor { color:#b8860b; }
 
     table { border-collapse:collapse; width:100%; background:#fff; margin-bottom:15px; }
     th, td { border:1px solid #ddd; padding:8px 10px; text-align:left; vertical-align:middle; font-size:13px; }
@@ -599,7 +683,7 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
     .num { text-align:right; } .centro { text-align:center; }
 
     .badge { display:inline-block; padding:2px 8px; border-radius:12px;
-             font-size:11px; font-weight:bold; margin:1px 2px; }
+             font-size:11px; font-weight:bold; margin:1px 2px; white-space:nowrap; }
     .badge-coord { background:#e6f0fa; color:#0069d9; }
     .badge-cand  { background:#e7d9ff; color:#4a1d96; font-weight:bold; }
     .badge-ano   { background:#ede7f6; color:#4527a0; }
@@ -607,6 +691,7 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
     .badge-inativo{ background:#f0f0f0; color:#888; }
     .badge-votos { background:#fff0e0; color:#c25b00; }
     .badge-urnas { background:#d9edf7; color:#0c5460; }
+    .badge-sec   { background:#fff8e1; color:#8a6d00; }
     .badge-pos   { background:#d4f5dd; color:#1c7a34; }
     .badge-neg   { background:#fdecea; color:#a71d2a; }
     .badge-zero  { background:#f0f0f0; color:#666; }
@@ -624,7 +709,7 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
     .sit-sem    { background:#f0f0f0; color:#888; }
     .sit .ico   { font-size:12px; margin-right:3px; }
 
-    /* Controles de Exibir/Ocultar Membros dos Grupos */
+    /* Controles de Exibir/Ocultar Equipes e Membros */
     .barra-sec-lideres {
         display: flex;
         justify-content: space-between;
@@ -633,9 +718,7 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
         gap: 10px;
         margin: 26px 0 10px;
     }
-    .barra-sec-lideres h2.sec {
-        margin: 0;
-    }
+    .barra-sec-lideres h2.sec { margin: 0; }
     .btn-toggle-todos {
         background: #6f42c1;
         color: #fff;
@@ -649,9 +732,7 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
         align-items: center;
         gap: 6px;
     }
-    .btn-toggle-todos:hover {
-        background: #59339d;
-    }
+    .btn-toggle-todos:hover { background: #59339d; }
 
     .btn-toggle-grupo {
         background: #f3e8ff;
@@ -668,9 +749,7 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
         transition: all .15s;
         white-space: nowrap;
     }
-    .btn-toggle-grupo:hover {
-        background: #e9d5ff;
-    }
+    .btn-toggle-grupo:hover { background: #e9d5ff; }
     .btn-toggle-grupo.aberto {
         background: #6f42c1;
         color: #fff;
@@ -681,9 +760,7 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
         display: none;
         background: #faf5ff !important;
     }
-    tr.linha-membros-grupo.visivel {
-        display: table-row;
-    }
+    tr.linha-membros-grupo.visivel { display: table-row; }
     tr.linha-membros-grupo > td {
         padding: 12px 16px 14px 28px;
         border-top: none;
@@ -694,18 +771,43 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
         border: 1px solid #e9d5ff;
         border-left: 4px solid #6f42c1;
         border-radius: 6px;
-        padding: 10px 14px;
+        padding: 12px 14px;
     }
     .caixa-grupo-titulo {
-        font-size: 12px;
+        font-size: 12.5px;
         font-weight: bold;
         color: #5b21b6;
-        margin-bottom: 8px;
+        margin-bottom: 10px;
         display: flex;
         justify-content: space-between;
         align-items: center;
         flex-wrap: wrap;
         gap: 8px;
+    }
+    .bloco-equipe {
+        border: 1px solid #ddd6fe;
+        border-radius: 6px;
+        margin-bottom: 10px;
+        overflow: hidden;
+    }
+    .bloco-equipe:last-child { margin-bottom: 0; }
+    .bloco-equipe-cab {
+        background: #f3e8ff;
+        padding: 7px 12px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-size: 12px;
+        color: #4c1d95;
+        border-bottom: 1px solid #ddd6fe;
+    }
+    .bloco-equipe.sem-eq { border-color: #dee2e6; }
+    .bloco-equipe.sem-eq .bloco-equipe-cab {
+        background: #f1f3f5;
+        color: #495057;
+        border-bottom-color: #dee2e6;
     }
     table.tabela-membros {
         width: 100%;
@@ -719,15 +821,18 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
         padding: 6px 8px;
         border: 1px solid #ddd6fe;
     }
+    .bloco-equipe.sem-eq table.tabela-membros th {
+        background: #e9ecef;
+        color: #495057;
+        border-color: #dee2e6;
+    }
     table.tabela-membros td {
         font-size: 12.5px;
         padding: 6px 8px;
         border: 1px solid #ede9fe;
         background: #fff;
     }
-    table.tabela-membros tr:nth-child(even) td {
-        background: #fcfaff;
-    }
+    table.tabela-membros tr:nth-child(even) td { background: #fcfaff; }
 
     .link-voltar { display:inline-block; margin-bottom:15px; color:#0069d9; text-decoration:none; }
     .link-voltar:hover { text-decoration:underline; }
@@ -782,6 +887,10 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
             ·
             <code>lider_secao</code>:
             <?php if ($temLiderSecao): ?><strong>existe</strong>
+            <?php else: ?><span class="aviso">não existe</span><?php endif; ?>
+            ·
+            <code>lideranca_equipes</code>:
+            <?php if ($temTabelaEquipes): ?><strong>existe</strong>
             <?php else: ?><span class="aviso">não existe</span><?php endif; ?>
             · Gerado em <?= date('d/m/Y H:i') ?>
         </p>
@@ -929,11 +1038,11 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
         <div class="valor"><?= fmtNum($tot['liderancas']) ?></div>
         <div class="mini"><?= fmtNum($tot['liderancas_ativas']) ?> ativas</div>
     </div>
-    <?php if ($temTabelaMembros): ?>
+    <?php if ($temTabelaEquipes || $temTabelaMembros): ?>
     <div class="kpi roxo">
-        <div class="rotulo">Membros de Grupos</div>
-        <div class="valor"><?= fmtNum($tot['membros']) ?></div>
-        <div class="mini">vinculados às lideranças</div>
+        <div class="rotulo">Equipes &amp; Membros</div>
+        <div class="valor"><?= fmtNum($tot['equipes']) ?> <span style="font-size:15px;font-weight:normal;color:#666;">eq.</span></div>
+        <div class="mini"><?= fmtNum($tot['membros']) ?> membro(s) vinculado(s)</div>
     </div>
     <?php endif; ?>
     <div class="kpi laranja">
@@ -951,8 +1060,6 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
         <div class="mini"><?= fmtPct($tot['pct']) ?> do esperado</div>
     </div>
 </div>
-
-
 
 <!-- ============================================================
      ANÁLISE DETALHADA POR COORDENADOR
@@ -1042,13 +1149,13 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
 </table>
 
 <!-- ============================================================
-     DETALHAMENTO POR LIDERANÇA + GRUPOS DE MEMBROS
+     DETALHAMENTO POR LIDERANÇA + EQUIPES E MEMBROS
      ============================================================ -->
 <div class="barra-sec-lideres">
-    <h2 class="sec">👥 Detalhamento por liderança e grupos</h2>
-    <?php if ($totalMembrosAll > 0): ?>
+    <h2 class="sec">🧩 Detalhamento por liderança, equipes e membros</h2>
+    <?php if ($totalEquipesAll > 0 || $totalMembrosAll > 0): ?>
         <button type="button" class="btn-toggle-todos no-print" id="btn-toggle-todos-membros" data-aberto="0">
-            👁️ Exibir todos os membros (<?= fmtNum($totalMembrosAll) ?>)
+            👁️ Exibir todas as equipes/membros (<?= fmtNum($totalEquipesAll) ?> eq. · <?= fmtNum($totalMembrosAll) ?> mb.)
         </button>
     <?php endif; ?>
 </div>
@@ -1058,7 +1165,7 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
         <tr>
             <th>Liderança</th>
             <th>Coordenador</th>
-            <th class="centro" style="width:145px;">Grupo / Membros</th>
+            <th class="centro" style="width:175px;">Equipes / Membros</th>
             <th class="centro" style="width:70px;">Status</th>
             <th class="centro" style="width:75px;">Seções</th>
             <th class="num" style="width:95px;">Esperado</th>
@@ -1076,26 +1183,30 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
         <?php else: ?>
             <?php foreach ($liderancas as $l): ?>
                 <?php
-                $lidId      = (int)$l['id'];
-                $dif        = (int)$l['diferenca'];
-                $qtdMembros = (int)$l['qtd_membros'];
-                $membros    = $l['membros'];
+                $lidId        = (int)$l['id'];
+                $dif          = (int)$l['diferenca'];
+                $qtdEquipes   = (int)$l['qtd_equipes'];
+                $qtdMembros   = (int)$l['qtd_membros'];
+                $equipes      = $l['equipes'];
+                $membros      = $l['membros'];
+                $temEstrutura = ($qtdEquipes > 0 || $qtdMembros > 0);
                 ?>
                 <tr>
                     <td><strong><?= htmlspecialchars($l['nome']) ?></strong></td>
                     <td><span class="badge badge-coord"><?= htmlspecialchars($l['coord_nome']) ?></span></td>
                     <td class="centro">
-                        <?php if ($qtdMembros > 0): ?>
+                        <?php if ($temEstrutura): ?>
                             <button type="button"
                                     class="btn-toggle-grupo no-print"
                                     data-target="grupo-lid-<?= $lidId ?>"
-                                    data-qtd="<?= $qtdMembros ?>"
+                                    data-eq="<?= $qtdEquipes ?>"
+                                    data-mb="<?= $qtdMembros ?>"
                                     aria-expanded="false"
-                                    title="Exibir ou ocultar membros deste grupo">
-                                👥 <?= $qtdMembros ?> membro<?= $qtdMembros > 1 ? 's' : '' ?> ▾
+                                    title="Exibir ou ocultar equipes e membros">
+                                🧩 <?= $qtdEquipes ?> eq. · <?= $qtdMembros ?> mb. ▾
                             </button>
                         <?php else: ?>
-                            <span class="vazio">Sem membros</span>
+                            <span class="vazio">Individual</span>
                         <?php endif; ?>
                     </td>
                     <td class="centro">
@@ -1125,12 +1236,12 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
                     </td>
                 </tr>
 
-                <?php if ($qtdMembros > 0): ?>
+                <?php if ($temEstrutura): ?>
                     <tr class="linha-membros-grupo" id="grupo-lid-<?= $lidId ?>">
                         <td colspan="10">
                             <div class="caixa-grupo">
                                 <div class="caixa-grupo-titulo">
-                                    <span>↳ Membros do grupo de <strong><?= htmlspecialchars($l['nome']) ?></strong> (<?= $qtdMembros ?> integrante<?= $qtdMembros > 1 ? 's' : '' ?>)</span>
+                                    <span>↳ Equipes e membros de <strong><?= htmlspecialchars($l['nome']) ?></strong> (<?= $qtdEquipes ?> equipe<?= $qtdEquipes != 1 ? 's' : '' ?> · <?= $qtdMembros ?> membro<?= $qtdMembros != 1 ? 's' : '' ?>)</span>
                                     <?php if ((int)$l['soma_meta_membros'] > 0): ?>
                                         <span style="font-weight:normal; color:#555;">
                                             Expectativa somada dos membros: <strong><?= fmtNum((int)$l['soma_meta_membros']) ?></strong> votos
@@ -1138,45 +1249,154 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
                                     <?php endif; ?>
                                 </div>
 
-                                <table class="tabela-membros">
-                                    <thead>
-                                        <tr>
-                                            <th style="width:45px;" class="centro">#</th>
-                                            <th>Nome do Membro</th>
-                                            <th>Função / Papel</th>
-                                            <th>Bairro</th>
-                                            <th>Telefone</th>
-                                            <th class="num" style="width:120px;">Expectativa Votos</th>
-                                            <th class="centro" style="width:85px;">Status</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        <?php foreach ($membros as $idxM => $m): ?>
+                                <?php
+                                // 1) Exibe cada equipe e os membros dela com META x URNAS
+                                foreach ($equipes as $eq):
+                                    $eqId     = (int)$eq['id'];
+                                    $mbEq     = array_values(array_filter(
+                                        $membros,
+                                        fn($m) => (int)($m['equipe_id'] ?? 0) === $eqId
+                                    ));
+                                    $metaEq   = array_sum(array_map(fn($m) => (int)($m['expectativa_votos'] ?? 0), $mbEq));
+                                    $urnasEq  = (int)($eq['votos_urnas_equipe'] ?? 0);
+                                    $secoesEq = (int)($eq['qtd_secoes_equipe'] ?? 0);
+                                    $difEq    = $urnasEq - $metaEq;
+                                    $pctEq    = $metaEq > 0 ? round(($urnasEq / $metaEq) * 100, 1) : null;
+                                    $clsDifEq = $difEq > 0 ? 'badge-pos' : ($difEq < 0 ? 'badge-neg' : 'badge-zero');
+                                    $clsPctEq = $pctEq === null ? 'badge-zero'
+                                        : ($pctEq >= 100 ? 'badge-pct-ok' : ($pctEq >= 70 ? 'badge-pct-med' : 'badge-pct-ruim'));
+                                ?>
+                                <div class="bloco-equipe">
+                                    <div class="bloco-equipe-cab">
+                                        <div>
+                                            <strong>🧩 <?= htmlspecialchars((string)$eq['nome']) ?></strong>
+                                            <?php if ((int)$eq['ativo'] === 0): ?>
+                                                <span class="badge badge-inativo">Inativa</span>
+                                            <?php endif; ?>
+                                            <?php if (!empty($eq['responsavel_nome'])): ?>
+                                                &nbsp;·&nbsp; Resp.: <strong>⭐ <?= htmlspecialchars((string)$eq['responsavel_nome']) ?></strong>
+                                            <?php endif; ?>
+                                        </div>
+                                        <div>
+                                            <span class="badge badge-cand"><?= count($mbEq) ?> membro<?= count($mbEq) != 1 ? 's' : '' ?></span>
+                                            <?php if ($tabEquipeSecao !== null || $temTabMembroSecao): ?>
+                                                <span class="badge badge-sec"><?= fmtNum($secoesEq) ?> seç.</span>
+                                            <?php endif; ?>
+                                            <span class="badge badge-votos">Meta: <?= fmtNum($metaEq) ?></span>
+                                            <span class="badge badge-urnas">Urnas: <?= fmtNum($urnasEq) ?></span>
+                                            <span class="badge <?= $clsDifEq ?>">Saldo: <?= ($difEq > 0 ? '+' : '') . fmtNum($difEq) ?></span>
+                                            <?php if ($pctEq !== null): ?>
+                                                <span class="badge <?= $clsPctEq ?>"><?= fmtPct($pctEq) ?></span>
+                                            <?php endif; ?>
+                                        </div>
+                                    </div>
+
+                                    <?php if (!$mbEq): ?>
+                                        <div style="padding:8px 12px;" class="vazio">Nenhum membro vinculado a esta equipe.</div>
+                                    <?php else: ?>
+                                        <table class="tabela-membros">
+                                            <thead>
+                                                <tr>
+                                                    <th style="width:45px;" class="centro">#</th>
+                                                    <th>Nome do Membro</th>
+                                                    <th>Função / Papel</th>
+                                                    <th>Bairro</th>
+                                                    <th>Telefone</th>
+                                                    <th class="num" style="width:120px;">Expectativa Votos</th>
+                                                    <th class="centro" style="width:85px;">Status</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <?php foreach ($mbEq as $idxM => $m):
+                                                    $ehResp = ((int)($eq['responsavel_membro_id'] ?? 0) === (int)$m['id']);
+                                                ?>
+                                                    <tr>
+                                                        <td class="centro"><?= $idxM + 1 ?></td>
+                                                        <td>
+                                                            <?= $ehResp ? '⭐ ' : '' ?><strong><?= htmlspecialchars((string)$m['nome']) ?></strong>
+                                                            <?php if (!empty($m['apelido'])): ?>
+                                                                <span style="color:#666; font-size:11.5px;">(<?= htmlspecialchars((string)$m['apelido']) ?>)</span>
+                                                            <?php endif; ?>
+                                                        </td>
+                                                        <td><?= !empty($m['funcao']) ? htmlspecialchars((string)$m['funcao']) : '<span class="vazio">—</span>' ?></td>
+                                                        <td><?= !empty($m['bairro']) ? htmlspecialchars((string)$m['bairro']) : '<span class="vazio">—</span>' ?></td>
+                                                        <td><?= !empty($m['telefone']) ? htmlspecialchars((string)$m['telefone']) : '<span class="vazio">—</span>' ?></td>
+                                                        <td class="num">
+                                                            <?= (int)$m['expectativa_votos'] > 0
+                                                                ? '<span class="badge badge-votos">' . fmtNum((int)$m['expectativa_votos']) . '</span>'
+                                                                : '<span class="vazio">—</span>' ?>
+                                                        </td>
+                                                        <td class="centro">
+                                                            <?= (int)$m['ativo'] === 1
+                                                                ? '<span class="badge badge-ativo">Ativo</span>'
+                                                                : '<span class="badge badge-inativo">Inativo</span>' ?>
+                                                        </td>
+                                                    </tr>
+                                                <?php endforeach; ?>
+                                            </tbody>
+                                        </table>
+                                    <?php endif; ?>
+                                </div>
+                                <?php endforeach; ?>
+
+                                <?php
+                                // 2) Exibe membros sem equipe definida (se houver)
+                                $mbSemEq = array_values(array_filter(
+                                    $membros,
+                                    fn($m) => empty($m['equipe_id']) || (int)$m['equipe_id'] === 0
+                                ));
+                                if ($mbSemEq):
+                                    $metaSemEq = array_sum(array_map(fn($m) => (int)($m['expectativa_votos'] ?? 0), $mbSemEq));
+                                ?>
+                                <div class="bloco-equipe sem-eq">
+                                    <div class="bloco-equipe-cab">
+                                        <strong>👤 Membros sem equipe definida</strong>
+                                        <div>
+                                            <span class="badge badge-zero"><?= count($mbSemEq) ?> membro<?= count($mbSemEq) != 1 ? 's' : '' ?></span>
+                                            <span class="badge badge-votos">Meta: <?= fmtNum($metaSemEq) ?></span>
+                                        </div>
+                                    </div>
+                                    <table class="tabela-membros">
+                                        <thead>
                                             <tr>
-                                                <td class="centro"><?= $idxM + 1 ?></td>
-                                                <td>
-                                                    <strong><?= htmlspecialchars((string)$m['nome']) ?></strong>
-                                                    <?php if (!empty($m['apelido'])): ?>
-                                                        <span style="color:#666; font-size:11.5px;">(<?= htmlspecialchars((string)$m['apelido']) ?>)</span>
-                                                    <?php endif; ?>
-                                                </td>
-                                                <td><?= !empty($m['funcao']) ? htmlspecialchars((string)$m['funcao']) : '<span class="vazio">—</span>' ?></td>
-                                                <td><?= !empty($m['bairro']) ? htmlspecialchars((string)$m['bairro']) : '<span class="vazio">—</span>' ?></td>
-                                                <td><?= !empty($m['telefone']) ? htmlspecialchars((string)$m['telefone']) : '<span class="vazio">—</span>' ?></td>
-                                                <td class="num">
-                                                    <?= (int)$m['expectativa_votos'] > 0
-                                                        ? '<span class="badge badge-votos">' . fmtNum((int)$m['expectativa_votos']) . '</span>'
-                                                        : '<span class="vazio">—</span>' ?>
-                                                </td>
-                                                <td class="centro">
-                                                    <?= (int)$m['ativo'] === 1
-                                                        ? '<span class="badge badge-ativo">Ativo</span>'
-                                                        : '<span class="badge badge-inativo">Inativo</span>' ?>
-                                                </td>
+                                                <th style="width:45px;" class="centro">#</th>
+                                                <th>Nome do Membro</th>
+                                                <th>Função / Papel</th>
+                                                <th>Bairro</th>
+                                                <th>Telefone</th>
+                                                <th class="num" style="width:120px;">Expectativa Votos</th>
+                                                <th class="centro" style="width:85px;">Status</th>
                                             </tr>
-                                        <?php endforeach; ?>
-                                    </tbody>
-                                </table>
+                                        </thead>
+                                        <tbody>
+                                            <?php foreach ($mbSemEq as $idxM => $m): ?>
+                                                <tr>
+                                                    <td class="centro"><?= $idxM + 1 ?></td>
+                                                    <td>
+                                                        <strong><?= htmlspecialchars((string)$m['nome']) ?></strong>
+                                                        <?php if (!empty($m['apelido'])): ?>
+                                                            <span style="color:#666; font-size:11.5px;">(<?= htmlspecialchars((string)$m['apelido']) ?>)</span>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                    <td><?= !empty($m['funcao']) ? htmlspecialchars((string)$m['funcao']) : '<span class="vazio">—</span>' ?></td>
+                                                    <td><?= !empty($m['bairro']) ? htmlspecialchars((string)$m['bairro']) : '<span class="vazio">—</span>' ?></td>
+                                                    <td><?= !empty($m['telefone']) ? htmlspecialchars((string)$m['telefone']) : '<span class="vazio">—</span>' ?></td>
+                                                    <td class="num">
+                                                        <?= (int)$m['expectativa_votos'] > 0
+                                                            ? '<span class="badge badge-votos">' . fmtNum((int)$m['expectativa_votos']) . '</span>'
+                                                            : '<span class="vazio">—</span>' ?>
+                                                    </td>
+                                                    <td class="centro">
+                                                        <?= (int)$m['ativo'] === 1
+                                                            ? '<span class="badge badge-ativo">Ativo</span>'
+                                                            : '<span class="badge badge-inativo">Inativo</span>' ?>
+                                                    </td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <?php endif; ?>
                             </div>
                         </td>
                     </tr>
@@ -1185,11 +1405,6 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
         <?php endif; ?>
     </tbody>
 </table>
-
-<!-- ============================================================
-     LEGENDA
-     ============================================================ -->
-
 
 <p style="font-size:11px; color:#888; margin-top:30px; text-align:center;">
     Relatório gerado automaticamente · <?= date('d/m/Y \à\s H:i') ?>
@@ -1265,27 +1480,28 @@ $temFiltro = ($filtroAno > 0 || $filtroCand > 0 || $filtroCoord > 0 || $filtroLi
         }
 
         // ============================================================
-        // Exibir / Ocultar membros dos grupos de cada liderança
+        // Exibir / Ocultar equipes e membros de cada liderança
         // ============================================================
         const botoesGrupo = document.querySelectorAll('.btn-toggle-grupo');
         const btnTodos    = document.getElementById('btn-toggle-todos-membros');
 
         function atualizarBotaoIndividual(btn, aberto) {
-            const qtd = parseInt(btn.dataset.qtd || '0', 10);
-            const label = qtd + (qtd === 1 ? ' membro ' : ' membros ');
+            const eq = parseInt(btn.dataset.eq || '0', 10);
+            const mb = parseInt(btn.dataset.mb || '0', 10);
             btn.classList.toggle('aberto', aberto);
             btn.setAttribute('aria-expanded', aberto ? 'true' : 'false');
-            btn.innerHTML = '👥 ' + label + (aberto ? '▴' : '▾');
+            btn.innerHTML = '🧩 ' + eq + ' eq. · ' + mb + ' mb. ' + (aberto ? '▴' : '▾');
         }
 
         function atualizarEstadoBotaoTodos() {
             if (!btnTodos || botoesGrupo.length === 0) return;
-            const totalMembros = <?= (int)$totalMembrosAll ?>;
+            const totalEq = <?= (int)$totalEquipesAll ?>;
+            const totalMb = <?= (int)$totalMembrosAll ?>;
             const todosAbertos = Array.from(botoesGrupo).every(b => b.classList.contains('aberto'));
             btnTodos.dataset.aberto = todosAbertos ? '1' : '0';
             btnTodos.innerHTML = todosAbertos
-                ? '🙈 Ocultar todos os membros (' + totalMembros.toLocaleString('pt-BR') + ')'
-                : '👁️ Exibir todos os membros (' + totalMembros.toLocaleString('pt-BR') + ')';
+                ? '🙈 Ocultar todas as equipes/membros (' + totalEq.toLocaleString('pt-BR') + ' eq. · ' + totalMb.toLocaleString('pt-BR') + ' mb.)'
+                : '👁️ Exibir todas as equipes/membros (' + totalEq.toLocaleString('pt-BR') + ' eq. · ' + totalMb.toLocaleString('pt-BR') + ' mb.)';
         }
 
         botoesGrupo.forEach(btn => {

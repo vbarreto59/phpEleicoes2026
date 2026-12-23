@@ -667,7 +667,7 @@ $totalPct = $totalVotosEsperados > 0
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Coordenadores</title>
+<title>Cad. Coordenadores</title>
 <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
 <style>
     body { font-family: Arial, sans-serif; margin: 20px; background:#f7f7f7; color:#333; }
@@ -695,9 +695,9 @@ $totalPct = $totalVotosEsperados > 0
     .btn-excluir:hover { background:#b02a37; }
     .btn-sec   { background:#fd7e14; color:#fff; font-size:12px; padding:5px 10px; }
     .btn-sec:hover { background:#d96610; }
-    .btn-salvar { background:#28a745; color:#fff; padding:10px 18px; font-size:14px; }
+    .btn-salvar { background:#28a745; color:#fff; padding:9px 18px; font-size:14px; }
     .btn-salvar:hover { background:#1e7e34; }
-    .btn-cancelar { background:#6c757d; color:#fff; padding:10px 18px; font-size:14px; }
+    .btn-cancelar { background:#6c757d; color:#fff; padding:9px 18px; font-size:14px; }
     .btn-cancelar:hover { background:#5a6268; }
     .btn-debug { background:#6f42c1; color:#fff; text-decoration:none;
                  padding:8px 14px; border-radius:4px; font-size:13px; display:inline-block; }
@@ -777,51 +777,73 @@ $totalPct = $totalVotosEsperados > 0
     .info-col .aviso { color:#856404; background:#fff3cd;
         padding:2px 8px; border-radius:6px; font-weight:bold; margin-left:6px; }
 
+    /* ---- MODAL COMPACTO / HORIZONTAL PARA NOTEBOOK ---- */
     .modal-overlay { display:none; position: fixed; inset: 0;
         background: rgba(0,0,0,.5); z-index: 1000;
-        align-items: center; justify-content: center; padding: 20px; }
+        align-items: center; justify-content: center; padding: 12px; }
     .modal-overlay.aberto { display: flex; }
-    .modal { background:#fff; border-radius: 10px; max-width: 720px; width: 100%;
-        max-height: 90vh; overflow-y: auto; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
-    .modal.modal-secao { max-width: 860px; }
-    .modal-header { padding: 16px 22px; border-bottom: 1px solid #eee;
+    .modal { background:#fff; border-radius: 10px; max-width: 1080px; width: 96%;
+        max-height: 94vh; overflow-y: auto; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
+    .modal.modal-secao { max-width: 900px; }
+    .modal-header { padding: 12px 20px; border-bottom: 1px solid #eee;
         display: flex; justify-content: space-between; align-items: center; }
-    .modal-header h2 { margin: 0; font-size: 18px; color:#0069d9; }
+    .modal-header h2 { margin: 0; font-size: 17px; color:#0069d9; }
     .modal-header .fechar { background: none; border: none; font-size: 22px;
-        cursor: pointer; color: #888; }
-    .modal-body { padding: 20px 22px; }
-    .modal-footer { padding: 14px 22px; border-top: 1px solid #eee;
+        cursor: pointer; color: #888; line-height: 1; }
+    .modal-body { padding: 14px 20px 10px; }
+    .modal-footer { padding: 10px 20px; border-top: 1px solid #eee;
         text-align: right; background:#fafafa; }
-    .campo { margin-bottom: 14px; }
-    .campo label { display: block; font-weight: bold; margin-bottom: 4px; font-size: 13px; }
+
+    .campo { margin-bottom: 10px; }
+    .campo label { display: block; font-weight: bold; margin-bottom: 3px; font-size: 12px; color:#444; }
     .campo input[type=text], .campo input[type=email], .campo input[type=number],
     .campo textarea, .campo select {
-        width: 100%; padding: 8px 10px; border: 1px solid #ccc;
-        border-radius: 4px; font-size: 14px; font-family: inherit; box-sizing: border-box;
+        width: 100%; padding: 6px 9px; border: 1px solid #ccc;
+        border-radius: 4px; font-size: 13px; font-family: inherit; box-sizing: border-box;
     }
-    .campo textarea { resize: vertical; min-height: 60px; }
+    .campo textarea { resize: vertical; min-height: 44px; height: 48px; }
+
     .linha-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     .linha-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
-    .toggle { display:flex; align-items:center; gap:8px; }
-    .toggle input { width:auto; }
-    .dica { font-size:11px; color:#888; margin-top:3px; }
+    .linha-campanha { display: grid; grid-template-columns: 140px 1fr 100px; gap: 12px; align-items: end; }
+    .linha-pessoal  { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; }
+    .linha-contato  { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; align-items: stretch; }
+
+    .toggle-box {
+        display:flex; align-items:center; gap:7px; height:36px;
+        padding: 0 10px; background:#f8f9fa; border:1px solid #ddd; border-radius:4px;
+        margin-bottom: 10px;
+    }
+    .toggle-box input { width:auto; margin:0; cursor:pointer; }
+    .toggle-box label { margin:0; font-weight:bold; font-size:13px; cursor:pointer; color:#333; }
+
+    .dica { font-size:10.5px; color:#777; margin-top:2px; line-height:1.2; }
     .destaque-exp { background:#fff8e1; border-left:3px solid #ffc107;
-        padding:8px 12px; border-radius:4px; }
+        padding:6px 10px; border-radius:4px; margin-bottom:10px; }
     .destaque-sec { background:#fff4e6; border-left:3px solid #fd7e14;
         padding:12px; border-radius:4px; margin-bottom:15px; }
 
     .select2-container { width: 100% !important; }
-    .select2-container--default .select2-selection--single,
+    .select2-container--default .select2-selection--single {
+        height: 34px; padding: 2px 6px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px;
+    }
+    .select2-container--default .select2-selection--single .select2-selection__rendered {
+        line-height: 28px; padding-left: 4px;
+    }
+    .select2-container--default .select2-selection--single .select2-selection__arrow {
+        height: 32px;
+    }
     .select2-container--default .select2-selection--multiple {
-        min-height: 40px; padding: 4px 6px; border: 1px solid #ccc; border-radius: 4px;
+        min-height: 36px; max-height: 76px; overflow-y: auto;
+        padding: 2px 5px; border: 1px solid #ccc; border-radius: 4px;
     }
     .select2-container--default .select2-selection--multiple .select2-selection__choice {
-        background: #0069d9; color: #fff; border: none; padding: 2px 8px; font-size: 12px;
+        background: #0069d9; color: #fff; border: none; padding: 1px 7px; font-size: 11.5px; margin-top: 3px;
     }
     .select2-container--default .select2-selection--multiple .select2-selection__choice__remove {
         color: #fff; margin-right: 4px;
     }
-    .select2-search--dropdown .select2-search__field { padding: 6px; font-size: 14px; }
+    .select2-search--dropdown .select2-search__field { padding: 6px; font-size: 13px; }
 
     .link-voltar { display:inline-block; margin-bottom:15px; color:#0069d9; text-decoration:none; }
     .link-voltar:hover { text-decoration:underline; }
@@ -860,6 +882,13 @@ $totalPct = $totalVotosEsperados > 0
     .secoes-wrap { max-height:320px; overflow:auto; border:1px solid #ddd; border-radius:4px; }
     .secoes-wrap table { margin:0; font-size:12px; }
     .secoes-wrap th { position:sticky; top:0; z-index:1; }
+
+    /* Responsivo caso abra em tela muito estreita */
+    @media (max-width: 768px) {
+        .linha-campanha, .linha-pessoal, .linha-contato, .linha-2, .linha-3 {
+            grid-template-columns: 1fr;
+        }
+    }
 </style>
 </head>
 <body>
@@ -885,9 +914,7 @@ $totalPct = $totalVotosEsperados > 0
     <?php endif; ?>
 </div>
 
-<h1>Coordenadores</h1>
-
-
+<h1>Cadastro de Coordenadores</h1>
 
 <form method="get" action="cadastrar_coordenadores.php" class="form-filtros">
     <label for="ano">Ano:</label>
@@ -917,8 +944,6 @@ $totalPct = $totalVotosEsperados > 0
     <button type="submit" class="btn-consultar"
             <?= $filtroAno <= 0 ? 'disabled' : '' ?>>🔎 Consultar</button>
     <a href="cadastrar_coordenadores.php" class="btn-limpar-form">✖ Limpar</a>
-
-
 </form>
 
 <?php if (!$mostrarLista): ?>
@@ -1095,7 +1120,7 @@ $totalPct = $totalVotosEsperados > 0
 
 <?php endif; ?>
 
-<!-- =================== MODAL COORDENADOR =================== -->
+<!-- =================== MODAL COORDENADOR (HORIZONTAL) =================== -->
 <div class="modal-overlay" id="modal">
     <div class="modal">
         <div class="modal-header">
@@ -1106,33 +1131,41 @@ $totalPct = $totalVotosEsperados > 0
             <input type="hidden" name="id" id="f-id" value="0">
             <div class="modal-body">
 
-                <?php if ($temAnoCampanhaCoord): ?>
-                <div class="campo">
-                    <label for="f-ano">Ano da campanha *</label>
-                    <select name="ano_campanha" id="f-ano" required>
-                        <option value="">— Selecione —</option>
-                        <?php foreach ($listaAnos as $a): ?>
-                            <option value="<?= (int)$a ?>"><?= (int)$a ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-                <?php endif; ?>
+                <!-- Linha 1: Ano + Candidato + Ativo -->
+                <div class="linha-campanha">
+                    <?php if ($temAnoCampanhaCoord): ?>
+                    <div class="campo">
+                        <label for="f-ano">Ano da campanha *</label>
+                        <select name="ano_campanha" id="f-ano" required>
+                            <option value="">— Selecione —</option>
+                            <?php foreach ($listaAnos as $a): ?>
+                                <option value="<?= (int)$a ?>"><?= (int)$a ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <?php endif; ?>
 
-                <?php if ($temNumeroCandidatoCoord): ?>
-                <div class="campo">
-                    <label for="f-numero-candidato">Candidato (número da urna) *</label>
-                    <select name="numero_candidato" id="f-numero-candidato" required>
-                        <option value="">— Selecione o ano primeiro —</option>
-                    </select>
-                </div>
-                <?php endif; ?>
+                    <?php if ($temNumeroCandidatoCoord): ?>
+                    <div class="campo">
+                        <label for="f-numero-candidato">Candidato (número da urna) *</label>
+                        <select name="numero_candidato" id="f-numero-candidato" required>
+                            <option value="">— Selecione o ano primeiro —</option>
+                        </select>
+                    </div>
+                    <?php endif; ?>
 
-                <div class="campo">
-                    <label for="f-nome">Nome completo *</label>
-                    <input type="text" name="nome" id="f-nome" required maxlength="200">
+                    <div class="toggle-box">
+                        <input type="checkbox" name="ativo" id="f-ativo" value="1" checked>
+                        <label for="f-ativo">Ativo</label>
+                    </div>
                 </div>
 
-                <div class="linha-2">
+                <!-- Linha 2: Nome completo + CPF + Telefone -->
+                <div class="linha-pessoal">
+                    <div class="campo">
+                        <label for="f-nome">Nome completo *</label>
+                        <input type="text" name="nome" id="f-nome" required maxlength="200">
+                    </div>
                     <div class="campo">
                         <label for="f-cpf">CPF</label>
                         <input type="text" name="cpf" id="f-cpf" maxlength="14">
@@ -1143,55 +1176,56 @@ $totalPct = $totalVotosEsperados > 0
                     </div>
                 </div>
 
-                <div class="campo">
-                    <label for="f-email">E-mail</label>
-                    <input type="email" name="email" id="f-email" maxlength="120">
+                <!-- Linha 3: E-mail + Expectativa de votos -->
+                <div class="linha-contato">
+                    <div class="campo">
+                        <label for="f-email">E-mail</label>
+                        <input type="email" name="email" id="f-email" maxlength="120">
+                    </div>
+
+                    <?php if ($temExpectativaCoord): ?>
+                    <div class="campo destaque-exp">
+                        <label for="f-expectativa">Expectativa de votos do coordenador</label>
+                        <input type="number" name="expectativa_votos" id="f-expectativa" min="0" step="1" value="0">
+                    </div>
+                    <?php endif; ?>
                 </div>
 
-                <?php if ($temExpectativaCoord): ?>
-                <div class="campo destaque-exp">
-                    <label for="f-expectativa">Expectativa de votos do coordenador</label>
-                    <input type="number" name="expectativa_votos" id="f-expectativa" min="0" step="1" value="0">
-                </div>
-                <?php endif; ?>
+                <!-- Linha 4: Municípios + Zonas (lado a lado) -->
+                <div class="linha-2">
+                    <?php if ($temTabMunicipio): ?>
+                    <div class="campo">
+                        <label for="f-municipios">Municípios sob responsabilidade</label>
+                        <select name="municipios[]" id="f-municipios" multiple>
+                            <?php foreach ($listaMunicipios as $m): ?>
+                                <option value="<?= htmlspecialchars($m) ?>"><?= htmlspecialchars($m) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <div class="dica">Seções são filtradas pelos municípios escolhidos.</div>
+                    </div>
+                    <?php endif; ?>
 
-                <?php if ($temTabMunicipio): ?>
-                <div class="campo">
-                    <label for="f-municipios">Municípios sob responsabilidade</label>
-                    <select name="municipios[]" id="f-municipios" multiple>
-                        <?php foreach ($listaMunicipios as $m): ?>
-                            <option value="<?= htmlspecialchars($m) ?>"><?= htmlspecialchars($m) ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                    <div class="dica">Seções são filtradas pelos municípios escolhidos.</div>
-                </div>
-                <?php endif; ?>
-
-                <div class="campo">
-                    <label for="f-zonas">Zonas adicionais (opcional)</label>
-                    <select name="zonas[]" id="f-zonas" multiple>
-                        <?php foreach ($zonas as $z): ?>
-                            <option value="<?= (int)$z ?>">Zona <?= (int)$z ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                    <div class="dica">
-                        Se escolher município + zona, só entram seções que estejam no município E na zona.
+                    <div class="campo">
+                        <label for="f-zonas">Zonas adicionais (opcional)</label>
+                        <select name="zonas[]" id="f-zonas" multiple>
+                            <?php foreach ($zonas as $z): ?>
+                                <option value="<?= (int)$z ?>">Zona <?= (int)$z ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <div class="dica">Município + zona = apenas seções que estejam em ambos.</div>
                     </div>
                 </div>
 
-                <div class="campo">
+                <!-- Linha 5: Observações -->
+                <div class="campo" style="margin-bottom:2px;">
                     <label for="f-observacoes">Observações</label>
                     <textarea name="observacoes" id="f-observacoes"></textarea>
                 </div>
 
-                <div class="campo toggle">
-                    <input type="checkbox" name="ativo" id="f-ativo" value="1" checked>
-                    <label for="f-ativo" style="margin:0;font-weight:normal;">Ativo</label>
-                </div>
             </div>
 
             <div class="modal-footer">
-                <span id="form-msg" style="float:left;font-size:13px;"></span>
+                <span id="form-msg" style="float:left;font-size:13px;line-height:34px;"></span>
                 <button type="button" class="btn btn-cancelar" id="btn-cancelar">Cancelar</button>
                 <button type="submit" class="btn btn-salvar" id="btn-salvar">Salvar</button>
             </div>
@@ -1306,10 +1340,10 @@ $totalPct = $totalVotosEsperados > 0
         const $ano     = jQuery('#f-ano');
         const $exp     = jQuery('#f-expectativa');
 
-        if ($zonas.length) $zonas.select2({ language:'pt-BR', placeholder:'Selecione zonas...', allowClear:true, closeOnSelect:false, width:'100%' });
-        if ($mun.length)   $mun.select2({ language:'pt-BR', placeholder:'Selecione os municípios...', allowClear:true, closeOnSelect:false, width:'100%' });
-        if ($numCand.length) $numCand.select2({ language:'pt-BR', placeholder:'— Selecione —', allowClear:true, width:'100%' });
-        if ($ano.length)   $ano.select2({ language:'pt-BR', placeholder:'— Selecione —', allowClear:true, width:'100%' });
+        if ($zonas.length) $zonas.select2({ language:'pt-BR', placeholder:'Selecione zonas...', allowClear:true, closeOnSelect:false, width:'100%', dropdownParent: $modal });
+        if ($mun.length)   $mun.select2({ language:'pt-BR', placeholder:'Selecione os municípios...', allowClear:true, closeOnSelect:false, width:'100%', dropdownParent: $modal });
+        if ($numCand.length) $numCand.select2({ language:'pt-BR', placeholder:'— Selecione —', allowClear:true, width:'100%', dropdownParent: $modal });
+        if ($ano.length)   $ano.select2({ language:'pt-BR', placeholder:'— Selecione —', allowClear:true, width:'100%', dropdownParent: $modal });
 
         function popularCandidatos(ano, valorSel) {
             if (!$numCand.length) return;

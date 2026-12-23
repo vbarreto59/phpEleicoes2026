@@ -24,6 +24,8 @@ if (!ehAdmin()) {
 }
 
 $__u = usuarioLogado();
+$__loginAtual    = strtolower(trim($__u['usuario'] ?? $__u['login'] ?? $_SESSION['usuario_login'] ?? ''));
+$ehDesenvolvedor = ($__loginAtual === 'barreto');
 
 // ------------------------------------------------------------
 // Detecta se a coluna `senha_visivel` existe
@@ -57,6 +59,18 @@ if (isset($_GET['ajax'])) {
             $ativo    = isset($_POST['ativo']) ? (int)$_POST['ativo'] : 1;
             $senha    = (string)($_POST['senha'] ?? '');
             $confirma = (string)($_POST['senha_confirma'] ?? '');
+
+            // ---------- Proteção do desenvolvedor ----------
+            if (!$ehDesenvolvedor && $usuario === 'barreto') {
+                throw new Exception('Operação não permitida para este usuário.');
+            }
+            if ($id > 0 && !$ehDesenvolvedor) {
+                $stDev = $pdo->prepare("SELECT LOWER(usuario) FROM usuarios WHERE id = :id");
+                $stDev->execute([':id' => $id]);
+                if ($stDev->fetchColumn() === 'barreto') {
+                    throw new Exception('Você não tem permissão para alterar este usuário.');
+                }
+            }
 
             // ---------- Validações ----------
             if ($nome === '')    throw new Exception('Informe o nome completo.');
@@ -115,7 +129,8 @@ if (isset($_GET['ajax'])) {
 
             // ---------- Regras de segurança ----------
             if ($id > 0 && $id === (int)$__u['id']) {
-                if ($perfil !== $__u['perfil']) {
+                // O desenvolvedor (barreto) pode alterar seu próprio perfil
+                if (!$ehDesenvolvedor && $perfil !== $__u['perfil']) {
                     throw new Exception('Você não pode alterar seu próprio perfil.');
                 }
                 if ($ativo !== 1) {
@@ -259,10 +274,14 @@ if (isset($_GET['ajax'])) {
                 throw new Exception('Você não pode ativar/desativar sua própria conta.');
             }
 
-            $st = $pdo->prepare("SELECT perfil, ativo FROM usuarios WHERE id = :id");
+            $st = $pdo->prepare("SELECT usuario, perfil, ativo FROM usuarios WHERE id = :id");
             $st->execute([':id' => $id]);
             $u = $st->fetch();
             if (!$u) throw new Exception('Usuário não encontrado.');
+
+            if (!$ehDesenvolvedor && strtolower($u['usuario']) === 'barreto') {
+                throw new Exception('Operação não permitida para este usuário.');
+            }
 
             $novoStatus = (int)$u['ativo'] === 1 ? 0 : 1;
 
@@ -301,9 +320,14 @@ if (isset($_GET['ajax'])) {
             if (strlen($senha) < 6) throw new Exception('A senha deve ter no mínimo 6 caracteres.');
             if ($senha !== $conf)   throw new Exception('As senhas não coincidem.');
 
-            $st = $pdo->prepare("SELECT id FROM usuarios WHERE id = :id");
+            $st = $pdo->prepare("SELECT id, usuario FROM usuarios WHERE id = :id");
             $st->execute([':id' => $id]);
-            if (!$st->fetchColumn()) throw new Exception('Usuário não encontrado.');
+            $u = $st->fetch();
+            if (!$u) throw new Exception('Usuário não encontrado.');
+
+            if (!$ehDesenvolvedor && strtolower($u['usuario']) === 'barreto') {
+                throw new Exception('Operação não permitida para este usuário.');
+            }
 
             // Senha em TEXTO PURO
             if ($TEM_SENHA_VISIVEL) {
@@ -331,10 +355,14 @@ if (isset($_GET['ajax'])) {
                 throw new Exception('Você não pode excluir sua própria conta.');
             }
 
-            $st = $pdo->prepare("SELECT perfil, ativo FROM usuarios WHERE id = :id");
+            $st = $pdo->prepare("SELECT usuario, perfil, ativo FROM usuarios WHERE id = :id");
             $st->execute([':id' => $id]);
             $u = $st->fetch();
             if (!$u) throw new Exception('Usuário não encontrado.');
+
+            if (!$ehDesenvolvedor && strtolower($u['usuario']) === 'barreto') {
+                throw new Exception('Operação não permitida para este usuário.');
+            }
 
             if (in_array($u['perfil'], ['admin','superadmin'], true) && (int)$u['ativo'] === 1) {
                 $qtd = (int)$pdo->query(
@@ -370,10 +398,12 @@ if (isset($_GET['ajax'])) {
 // Dados para a página
 // ------------------------------------------------------------
 $colSenhaVis = $TEM_SENHA_VISIVEL ? 'senha_visivel,' : '';
+$whereDev    = $ehDesenvolvedor ? '' : "WHERE LOWER(usuario) <> 'barreto'";
 
 $usuarios = $pdo->query(
     "SELECT id, usuario, senha_hash, {$colSenhaVis} nome, email, perfil, ativo, criado_em, atualizado_em
        FROM usuarios
+      {$whereDev}
       ORDER BY ativo DESC, perfil ASC, nome"
 )->fetchAll();
 
@@ -582,9 +612,6 @@ foreach ($usuarios as $u) {
     Somente administradores têm acesso a esta página.
 </p>
 
-
-
-
 <div class="kpis">
     <div class="kpi">
         <div class="rotulo">Usuários</div>
@@ -673,8 +700,9 @@ foreach ($usuarios as $u) {
                                         title="Mostrar senha">👁</button>
                                 <button type="button"
                                         class="btn-copiar"
+                                        data-usuario="<?= htmlspecialchars($u['usuario'], ENT_QUOTES) ?>"
                                         data-senha="<?= htmlspecialchars($senhaMostrada, ENT_QUOTES) ?>"
-                                        title="Copiar senha">📋</button>
+                                        title="Copiar usuário e senha">📋</button>
                             </div>
                         <?php endif; ?>
                     </td>
@@ -943,14 +971,10 @@ foreach ($usuarios as $u) {
         function fecharModalSenha() { $modalSenha.classList.remove('aberto'); }
 
         // ============ Olhos (mostrar/ocultar) ============
-        // Como os inputs são type="text", o olho só alterna o valor do botão
         document.addEventListener('click', (e) => {
             if (!e.target.matches('.btn-olho')) return;
             const alvo = document.getElementById(e.target.dataset.alvo);
             if (!alvo) return;
-            // Como já é texto, o olho apenas serve como feedback visual
-            // Se você preferir esconder, descomente abaixo
-            // alvo.type = alvo.type === 'text' ? 'password' : 'text';
             alvo.focus();
         });
 
@@ -973,12 +997,14 @@ foreach ($usuarios as $u) {
             }
         });
 
-        // ============ Copiar senha ============
+        // ============ Copiar usuário e senha ============
         document.addEventListener('click', async (e) => {
             if (!e.target.matches('.btn-copiar')) return;
-            const senha = e.target.dataset.senha || '';
+            const usuario = e.target.dataset.usuario || '';
+            const senha   = e.target.dataset.senha || '';
+            const texto   = `Usuário: ${usuario}\nSenha: ${senha}`;
             try {
-                await navigator.clipboard.writeText(senha);
+                await navigator.clipboard.writeText(texto);
                 const original = e.target.textContent;
                 e.target.textContent = '✔';
                 e.target.style.color = '#28a745';
@@ -987,7 +1013,7 @@ foreach ($usuarios as $u) {
                     e.target.style.color = '';
                 }, 1200);
             } catch (err) {
-                alert('Não foi possível copiar. Senha: ' + senha);
+                alert('Não foi possível copiar.\n\n' + texto);
             }
         });
 

@@ -10,13 +10,6 @@ require_once __DIR__ . '/auth.php';
 date_default_timezone_set('America/Sao_Paulo');
 
 // ------------------------------------------------------------
-// CONFIGURAÇÃO: quem pode ver o grupo "⚙ Admin" no menu
-// (além de ter perfil admin/superadmin)
-// ------------------------------------------------------------
-$__loginsDono = ['barreto', 'vbarreto'];        // campo `usuario` (login)
-$__nomesDono  = ['barreto', 'valter barreto'];  // campo `nome`  (nome completo)
-
-// ------------------------------------------------------------
 // DETECÇÃO DE AMBIENTE
 //   1) Tenta usar os globais definidos pelo conn_eleicoes.php
 //   2) Se não existirem, detecta pelo $DB_HOST
@@ -515,16 +508,9 @@ $__classePerfil = function_exists('classePerfil')
                     ? classePerfil($__perfil)
                     : ('perfil-' . $__perfil);
 
-// ------------------------------------------------------------
-// DONO DO SISTEMA — só estes podem ver o grupo "⚙ Admin"
-// ------------------------------------------------------------
-$__loginLower = mb_strtolower(trim((string)($__u['login'] ?? '')), 'UTF-8');
-$__nomeLower  = mb_strtolower(trim((string)($__u['nome']  ?? '')), 'UTF-8');
-
-$__ehDono = in_array($__loginLower, $__loginsDono, true)
-         || in_array($__nomeLower,  $__nomesDono,  true);
-
-$__mostrarAdmin = ($__ehAdmin && $__ehDono);
+// A aba "⚙ Admin" aparece para admin e superadmin
+// (admin vê apenas "Usuários"; superadmin vê todas as opções)
+$__mostrarAdmin = $__ehAdmin;
 ?>
 
 <!-- BANNER DE AMBIENTE -->
@@ -588,7 +574,7 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
         <?php if ($__mostrarAdmin): ?>
         <button type="button" class="tab-btn <?= $__ehSuper ? 'tab-super' : '' ?>" data-tab="admin" role="tab" aria-selected="false">
             <span>⚙ Admin</span>
-            <span class="tab-badge"><?= $__ehSuper ? '7' : '4' ?></span>
+            <span class="tab-badge"><?= $__ehSuper ? '8' : '1' ?></span>
         </button>
         <?php endif; ?>
     </nav>
@@ -631,6 +617,15 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
                             <span class="card-titulo">Cad. Lideranças e Grupos</span>
                         </div>
                     </a>
+
+                    <a href="gerenciar_equipes.php" target="_blank" rel="noopener noreferrer" class="menu-card card-cadastro">
+                        <span class="card-icone">🤝</span>
+                        <div class="card-info">
+                            <span class="card-codigo">CE1 · Cadastro</span>
+                            <span class="card-titulo">Cad. Equipes</span>
+                        </div>
+                    </a>   
+
                 </div>
             </div><br>
 
@@ -638,7 +633,7 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
                 <a href="ranking_coordenadores.php" target="_blank" rel="noopener noreferrer" class="menu-card">
                     <span class="card-icone">🏆</span>
                     <div class="card-info">
-                        <span class="card-codigo">C1</span>
+                        <span class="card-codigo">L1</span>
                         <span class="card-titulo">Listagem de Coordenadores</span>
                     </div>
                 </a>
@@ -646,15 +641,31 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
                 <a href="relatorio_liderancas.php" target="_blank" rel="noopener noreferrer" class="menu-card">
                     <span class="card-icone">🥇</span>
                     <div class="card-info">
-                        <span class="card-codigo">C2</span>
+                        <span class="card-codigo">L2</span>
                         <span class="card-titulo">Listagem de Lideranças</span>
                     </div>
                 </a>
 
+                <a href="listar_equipes.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">🥇</span>
+                    <div class="card-info">
+                        <span class="card-codigo">L3</span>
+                        <span class="card-titulo">Listagem de Equipes</span>
+                    </div>
+                </a> 
+
+                <a href="listar_membros.php" target="_blank" rel="noopener noreferrer" class="menu-card">
+                    <span class="card-icone">🥇</span>
+                    <div class="card-info">
+                        <span class="card-codigo">L4</span>
+                        <span class="card-titulo">Listagem de Membros das Equipes</span>
+                    </div>
+                </a>                                 
+
                 <a href="relatorio_desempenho.php" target="_blank" rel="noopener noreferrer" class="menu-card">
                     <span class="card-icone">📊</span>
                     <div class="card-info">
-                        <span class="card-codigo">C3</span>
+                        <span class="card-codigo">R1</span>
                         <span class="card-titulo">Relatório de Desempenho</span>
                     </div>
                 </a>
@@ -695,8 +706,6 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
                         <span class="card-titulo">Votos 2 Cand. por Regiões</span>
                     </div>
                 </a>
-
-
 
                 <a href="mapa_municipios.php" target="_blank" rel="noopener noreferrer" class="menu-card">
                     <span class="card-icone">📊</span>
@@ -778,6 +787,7 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
         <?php if ($__mostrarAdmin): ?>
         <section id="tab-admin" class="tab-pane grupo-admin <?= $__ehSuper ? 'grupo-super' : '' ?>" role="tabpanel">
             <div class="cards-grid">
+                <!-- Visível para ADMIN e SUPERADMIN -->
                 <a href="usuarios.php" target="_blank" rel="noopener noreferrer"
                    class="menu-card <?= $__ehSuper ? 'admin-destaque' : '' ?>">
                     <span class="card-icone">👥</span>
@@ -787,16 +797,16 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
                     </div>
                 </a>
 
-                <a href="limpar_equipe.php" target="_blank" rel="noopener noreferrer"
-                   class="menu-card <?= $__ehSuper ? 'admin-destaque' : '' ?>">
-                    <span class="card-icone">🗑️</span>
-                    <div class="card-info">
-                        <span class="card-codigo">Admin</span>
-                        <span class="card-titulo">Excluir Equipe</span>
-                    </div>
-                </a>
-
                 <?php if ($__ehSuper): ?>
+                    <a href="limpar_equipe.php" target="_blank" rel="noopener noreferrer"
+                       class="menu-card admin-destaque">
+                        <span class="card-icone">🗑️</span>
+                        <div class="card-info">
+                            <span class="card-codigo">Admin</span>
+                            <span class="card-titulo">Excluir Equipe</span>
+                        </div>
+                    </a>
+
                     <a href="auditoria.php" target="_blank" rel="noopener noreferrer" class="menu-card">
                         <span class="card-icone">📝</span>
                         <div class="card-info">
@@ -823,7 +833,8 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
                 <?php endif; ?>
             </div>
 
-            <!-- SUBSEÇÃO: FINANCEIRO -->
+            <?php if ($__ehSuper): ?>
+            <!-- SUBSEÇÃO: FINANCEIRO (apenas superadmin) -->
             <div class="subsecao subsecao-financeiro">
                 <h3 class="subsecao-titulo">💰 Financeiro</h3>
                 <div class="cards-grid">
@@ -852,6 +863,7 @@ $__mostrarAdmin = ($__ehAdmin && $__ehDono);
                     </a>
                 </div>
             </div>
+            <?php endif; ?>
         </section>
         <?php endif; ?>
 

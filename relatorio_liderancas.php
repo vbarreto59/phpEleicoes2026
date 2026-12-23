@@ -1,6 +1,6 @@
 <?php
 // ------------------------------------------------------------
-// relatorio_liderancas.php — Relatório de Desempenho das Lideranças (com ou sem grupo)
+// relatorio_liderancas.php — Relatório de Desempenho das Lideranças, Equipes e Membros
 // ------------------------------------------------------------
 require_once __DIR__ . '/conn_eleicoes.php';
 require_once __DIR__ . '/auth.php';
@@ -63,8 +63,25 @@ foreach ($pdo->query("SHOW COLUMNS FROM coordenadores") as $c) $colunasCoord[] =
 $temNumeroCandidatoCoord = in_array('numero_candidato', $colunasCoord, true);
 $temAnoCampanhaCoord     = in_array('ano_campanha',     $colunasCoord, true);
 
-$temTabGrupo = (bool)$pdo->query("SHOW TABLES LIKE 'lideranca_membros'")->fetchColumn()
-            && (bool)$pdo->query("SHOW TABLES LIKE 'lideranca_membro_secao'")->fetchColumn();
+$temTabMembros     = (bool)$pdo->query("SHOW TABLES LIKE 'lideranca_membros'")->fetchColumn();
+$temTabMembroSecao = (bool)$pdo->query("SHOW TABLES LIKE 'lideranca_membro_secao'")->fetchColumn();
+$temTabEquipes     = (bool)$pdo->query("SHOW TABLES LIKE 'lideranca_equipes'")->fetchColumn();
+
+// Detecta se existe tabela de seções por equipe (lideranca_equipe_secao ou equipe_secao)
+$tabEquipeSecao = null;
+foreach (['lideranca_equipe_secao', 'equipe_secao'] as $candTab) {
+    if ($pdo->query("SHOW TABLES LIKE '$candTab'")->fetchColumn()) {
+        $tabEquipeSecao = $candTab;
+        break;
+    }
+}
+
+$temColEquipe = false;
+if ($temTabMembros && $temTabEquipes) {
+    foreach ($pdo->query("SHOW COLUMNS FROM lideranca_membros") as $c) {
+        if ($c['Field'] === 'equipe_id') { $temColEquipe = true; break; }
+    }
+}
 
 // ============================================================
 // FILTROS GET
@@ -72,8 +89,8 @@ $temTabGrupo = (bool)$pdo->query("SHOW TABLES LIKE 'lideranca_membros'")->fetchC
 $filtroAno       = (int)($_GET['ano'] ?? 0);
 $filtroCandidato = (int)($_GET['candidato'] ?? 0);
 $filtroCoord     = (int)($_GET['coordenador'] ?? 0);
-$filtroTipo      = $_GET['tipo'] ?? 'todos'; // todos | com_grupo | sem_grupo
-$filtroStatus    = $_GET['status'] ?? 'ativas'; // todas | ativas | inativas
+$filtroTipo      = $_GET['tipo'] ?? 'todos';       // todos | com_equipe | sem_equipe
+$filtroStatus    = $_GET['status'] ?? 'ativas';    // todas | ativas | inativas
 $ordenarPor      = $_GET['ordem'] ?? 'votos_desc'; // votos_desc | pct_desc | dif_desc | nome_asc
 
 $mostrarRelatorio = ($filtroAno > 0 && $filtroCandidato > 0);
@@ -115,22 +132,21 @@ if ($mostrarRelatorio) {
 // ============================================================
 // CONSULTA PRINCIPAL DO RELATÓRIO
 // ============================================================
-$liderancas = [];
+$liderancas      = [];
+$equipesPorLider = [];
 $membrosPorLider = [];
 
-// KPIs Gerais
 $kpi = [
     'total_liderancas'   => 0,
-    'com_grupo'          => 0,
-    'sem_grupo'          => 0,
+    'com_estrutura'      => 0,
+    'sem_estrutura'      => 0,
+    'total_equipes'      => 0,
     'total_membros'      => 0,
     'total_secoes'       => 0,
     'secoes_delegadas'   => 0,
     'meta_liderancas'    => 0,
-    'meta_grupos'        => 0,
+    'meta_membros'       => 0,
     'votos_urnas'        => 0,
-    'votos_em_grupos'    => 0,
-    'votos_individuais'  => 0,
 ];
 
 if ($mostrarRelatorio) {
@@ -168,30 +184,79 @@ if ($mostrarRelatorio) {
 
     $expL = $temExpectativaLider ? "COALESCE(l.expectativa_votos, 0)" : "0";
 
-    $subGrupo = $temTabGrupo ? "
+    $subQtdEquipes = $temTabEquipes
+        ? "(SELECT COUNT(*) FROM lideranca_equipes e WHERE e.lider_id = l.id) AS qtd_equipes,"
+        : "0 AS qtd_equipes,";
+
+    // Monta condições EXISTS diretas (sem tabela derivada referenciando l.id)
+    $existsDelegadasVoto = [];
+    $existsDelegadasSec  = [];
+
+    if ($tabEquipeSecao !== null) {
+        $existsDelegadasVoto[] = "EXISTS (
+            SELECT 1 FROM `$tabEquipeSecao` es
+            JOIN lideranca_equipes e ON e.id = es.equipe_id
+             WHERE e.lider_id = l.id
+               AND es.numeroZona = v.numeroZona
+               AND es.numeroSecao = v.numeroSecao
+        )";
+        $existsDelegadasSec[] = "EXISTS (
+            SELECT 1 FROM `$tabEquipeSecao` es
+            JOIN lideranca_equipes e ON e.id = es.equipe_id
+             WHERE e.lider_id = l.id
+               AND es.numeroZona = ls.numeroZona
+               AND es.numeroSecao = ls.numeroSecao
+        )";
+    }
+
+    if ($temTabMembroSecao) {
+        $existsDelegadasVoto[] = "EXISTS (
+            SELECT 1 FROM lideranca_membro_secao lms
+            JOIN lideranca_membros m ON m.id = lms.membro_id AND m.ativo = 1
+             WHERE lms.lider_id = l.id
+               AND lms.numeroZona = v.numeroZona
+               AND lms.numeroSecao = v.numeroSecao
+        )";
+        $existsDelegadasSec[] = "EXISTS (
+            SELECT 1 FROM lideranca_membro_secao lms
+            JOIN lideranca_membros m ON m.id = lms.membro_id AND m.ativo = 1
+             WHERE lms.lider_id = l.id
+               AND lms.numeroZona = ls.numeroZona
+               AND lms.numeroSecao = ls.numeroSecao
+        )";
+    }
+
+    if (!empty($existsDelegadasVoto)) {
+        $condVotoDel = implode(" OR ", $existsDelegadasVoto);
+        $condSecDel  = implode(" OR ", $existsDelegadasSec);
+        $subSecDelegadas = "
+            (SELECT COUNT(*)
+               FROM lider_secao ls
+              WHERE ls.lider_id = l.id
+                AND ($condSecDel)) AS secoes_delegadas_unicas,
+            (SELECT COALESCE(SUM(v.`$COL_VOTOS`), 0)
+               FROM votos v
+              WHERE 1=1 $filtroCandVotos
+                AND ($condVotoDel)) AS votos_urnas_grupo,
+        ";
+    } else {
+        $subSecDelegadas = "
+            0 AS secoes_delegadas_unicas,
+            0 AS votos_urnas_grupo,
+        ";
+    }
+
+// ========================
+    $subGrupo = $temTabMembros ? "
         (SELECT COUNT(*) FROM lideranca_membros m WHERE m.lider_id = l.id AND m.ativo = 1) AS qtd_membros_ativos,
         (SELECT COUNT(*) FROM lideranca_membros m WHERE m.lider_id = l.id) AS qtd_membros_total,
         (SELECT COALESCE(SUM(m.expectativa_votos), 0) FROM lideranca_membros m WHERE m.lider_id = l.id AND m.ativo = 1) AS meta_grupo,
-        (SELECT COUNT(DISTINCT CONCAT(lms.numeroZona, '_', lms.numeroSecao))
-           FROM lideranca_membro_secao lms
-           JOIN lideranca_membros m ON m.id = lms.membro_id AND m.ativo = 1
-          WHERE lms.lider_id = l.id) AS secoes_delegadas_unicas,
-        (SELECT COALESCE(SUM(v.`$COL_VOTOS`), 0)
-           FROM votos v
-          WHERE 1=1 $filtroCandVotos
-            AND EXISTS (
-                SELECT 1 FROM lideranca_membro_secao lms
-                JOIN lideranca_membros m ON m.id = lms.membro_id AND m.ativo = 1
-                 WHERE lms.lider_id = l.id
-                   AND lms.numeroZona = v.numeroZona
-                   AND lms.numeroSecao = v.numeroSecao
-            )) AS votos_urnas_grupo,
+        $subSecDelegadas
     " : "
         0 AS qtd_membros_ativos,
         0 AS qtd_membros_total,
         0 AS meta_grupo,
-        0 AS secoes_delegadas_unicas,
-        0 AS votos_urnas_grupo,
+        $subSecDelegadas
     ";
 
     $sql = "
@@ -200,6 +265,7 @@ if ($mostrarRelatorio) {
                c.numero_candidato,
                c.ano_campanha,
                $expL AS meta_lider,
+               $subQtdEquipes
                $subGrupo
                (SELECT COUNT(*) FROM lider_secao ls WHERE ls.lider_id = l.id) AS total_secoes,
                (SELECT COALESCE(SUM(v.`$COL_VOTOS`), 0)
@@ -221,44 +287,39 @@ if ($mostrarRelatorio) {
     $stmt->execute($params);
     $rows = $stmt->fetchAll();
 
-    // Filtra por tipo (com_grupo / sem_grupo) e calcula métricas
     foreach ($rows as $r) {
-        $temGrupo = ((int)$r['qtd_membros_total'] > 0);
-        if ($filtroTipo === 'com_grupo' && !$temGrupo) continue;
-        if ($filtroTipo === 'sem_grupo' && $temGrupo)  continue;
+        $temEstrutura = ((int)$r['qtd_equipes'] > 0 || (int)$r['qtd_membros_total'] > 0);
+        if ($filtroTipo === 'com_equipe' && !$temEstrutura) continue;
+        if ($filtroTipo === 'sem_equipe' && $temEstrutura)  continue;
 
         $metaLider = (int)$r['meta_lider'];
         $metaGrupo = (int)$r['meta_grupo'];
-        // Meta de referência: usa a meta cadastrada na liderança; se estiver zerada mas o grupo tiver metas, usa a soma do grupo
         $metaRef   = $metaLider > 0 ? $metaLider : $metaGrupo;
 
         $votosTot  = (int)$r['votos_urnas_total'];
         $dif       = $votosTot - $metaRef;
         $pct       = $metaRef > 0 ? round(($votosTot / $metaRef) * 100, 1) : null;
 
-        $r['tem_grupo'] = $temGrupo;
-        $r['meta_ref']  = $metaRef;
-        $r['diferenca'] = $dif;
-        $r['pct']       = $pct;
-        $r['votos_diretos_lider'] = max(0, $votosTot - (int)$r['votos_urnas_grupo']);
+        $r['tem_estrutura']        = $temEstrutura;
+        $r['meta_ref']             = $metaRef;
+        $r['diferenca']            = $dif;
+        $r['pct']                  = $pct;
+        $r['votos_diretos_lider']  = max(0, $votosTot - (int)$r['votos_urnas_grupo']);
         $r['secoes_diretas_lider'] = max(0, (int)$r['total_secoes'] - (int)$r['secoes_delegadas_unicas']);
 
         $liderancas[] = $r;
 
-        // Acumula KPIs
         $kpi['total_liderancas']++;
-        if ($temGrupo) $kpi['com_grupo']++; else $kpi['sem_grupo']++;
+        if ($temEstrutura) $kpi['com_estrutura']++; else $kpi['sem_estrutura']++;
+        $kpi['total_equipes']    += (int)$r['qtd_equipes'];
         $kpi['total_membros']    += (int)$r['qtd_membros_ativos'];
         $kpi['total_secoes']     += (int)$r['total_secoes'];
         $kpi['secoes_delegadas'] += (int)$r['secoes_delegadas_unicas'];
         $kpi['meta_liderancas']  += $metaRef;
-        $kpi['meta_grupos']      += $metaGrupo;
+        $kpi['meta_membros']     += $metaGrupo;
         $kpi['votos_urnas']      += $votosTot;
-        if ($temGrupo) $kpi['votos_em_grupos'] += $votosTot;
-        else           $kpi['votos_individuais'] += $votosTot;
     }
 
-    // Ordenação escolhida
     usort($liderancas, function ($a, $b) use ($ordenarPor) {
         if ($ordenarPor === 'votos_desc') {
             return ($b['votos_urnas_total'] <=> $a['votos_urnas_total']) ?: strcmp($a['nome'], $b['nome']);
@@ -274,48 +335,104 @@ if ($mostrarRelatorio) {
         return strcmp($a['nome'], $b['nome']);
     });
 
-    // Busca detalhamento dos integrantes para as lideranças listadas
-    if ($temTabGrupo && !empty($liderancas)) {
+    if (!empty($liderancas)) {
         $idsLider = array_map(fn($x) => (int)$x['id'], $liderancas);
         $inIds    = implode(',', $idsLider);
 
-        $sqlMembros = "
-            SELECT m.*,
-                   (SELECT COUNT(*)
-                      FROM lideranca_membro_secao lms
-                     WHERE lms.membro_id = m.id) AS qtd_secoes,
-                   (SELECT GROUP_CONCAT(
-                               CONCAT('#Z', lms.numeroZona, '-S', lms.numeroSecao)
-                               ORDER BY lms.numeroZona, lms.numeroSecao
-                               SEPARATOR ', '
-                           )
-                      FROM lideranca_membro_secao lms
-                     WHERE lms.membro_id = m.id) AS secoes_str,
-                   (SELECT COALESCE(SUM(v.`$COL_VOTOS`), 0)
-                      FROM votos v
-                      JOIN liderancas l2 ON l2.id = m.lider_id
-                      JOIN coordenadores c ON c.id = l2.coordenador_id
-                     WHERE 1=1 $filtroCandVotos
-                       AND EXISTS (
-                           SELECT 1 FROM lideranca_membro_secao lms
-                            WHERE lms.membro_id = m.id
-                              AND lms.numeroZona = v.numeroZona
-                              AND lms.numeroSecao = v.numeroSecao
-                       )) AS votos_urnas_membro
-              FROM lideranca_membros m
-             WHERE m.lider_id IN ($inIds)
-             ORDER BY m.lider_id ASC, m.ativo DESC, votos_urnas_membro DESC, m.nome ASC
-        ";
-        foreach ($pdo->query($sqlMembros) as $mb) {
-            $mExp = (int)$mb['expectativa_votos'];
-            $mUrn = (int)$mb['votos_urnas_membro'];
-            $mb['diferenca'] = $mUrn - $mExp;
-            $mb['pct']       = $mExp > 0 ? round(($mUrn / $mExp) * 100, 1) : null;
-            $membrosPorLider[(int)$mb['lider_id']][] = $mb;
+        // Carrega Equipes por liderança (incluindo seções vinculadas à equipe, se houver)
+        if ($temTabEquipes) {
+            $colsEqSec = $tabEquipeSecao !== null ? "
+                (SELECT COUNT(*) FROM `$tabEquipeSecao` es WHERE es.equipe_id = e.id) AS qtd_secoes_eq,
+                (SELECT GROUP_CONCAT(
+                            CONCAT('#Z', es.numeroZona, '-S', es.numeroSecao)
+                            ORDER BY es.numeroZona, es.numeroSecao
+                            SEPARATOR ', '
+                        )
+                   FROM `$tabEquipeSecao` es
+                  WHERE es.equipe_id = e.id) AS secoes_eq_str,
+                (SELECT COALESCE(SUM(v.`$COL_VOTOS`), 0)
+                   FROM votos v
+                   JOIN liderancas l2 ON l2.id = e.lider_id
+                   JOIN coordenadores c ON c.id = l2.coordenador_id
+                  WHERE 1=1 $filtroCandVotos
+                    AND EXISTS (
+                        SELECT 1 FROM `$tabEquipeSecao` es
+                         WHERE es.equipe_id = e.id
+                           AND es.numeroZona = v.numeroZona
+                           AND es.numeroSecao = v.numeroSecao
+                    )) AS votos_urnas_eq
+            " : "
+                0 AS qtd_secoes_eq,
+                '' AS secoes_eq_str,
+                0 AS votos_urnas_eq
+            ";
+
+            $sqlEq = "
+                SELECT e.id, e.lider_id, e.nome, e.descricao, e.ativo, e.responsavel_membro_id,
+                       resp.nome AS responsavel_nome,
+                       $colsEqSec
+                  FROM lideranca_equipes e
+                  LEFT JOIN lideranca_membros resp ON resp.id = e.responsavel_membro_id
+                 WHERE e.lider_id IN ($inIds)
+                 ORDER BY e.lider_id ASC, e.nome ASC
+            ";
+            foreach ($pdo->query($sqlEq) as $eq) {
+                $equipesPorLider[(int)$eq['lider_id']][] = $eq;
+            }
+        }
+
+        // Carrega Membros por liderança
+        if ($temTabMembros) {
+            $colEquipe = $temColEquipe ? "m.equipe_id," : "NULL AS equipe_id,";
+
+            $colsMembroSecao = $temTabMembroSecao ? "
+                (SELECT COUNT(*)
+                   FROM lideranca_membro_secao lms
+                  WHERE lms.membro_id = m.id) AS qtd_secoes,
+                (SELECT GROUP_CONCAT(
+                            CONCAT('#Z', lms.numeroZona, '-S', lms.numeroSecao)
+                            ORDER BY lms.numeroZona, lms.numeroSecao
+                            SEPARATOR ', '
+                        )
+                   FROM lideranca_membro_secao lms
+                  WHERE lms.membro_id = m.id) AS secoes_str,
+                (SELECT COALESCE(SUM(v.`$COL_VOTOS`), 0)
+                   FROM votos v
+                   JOIN liderancas l2 ON l2.id = m.lider_id
+                   JOIN coordenadores c ON c.id = l2.coordenador_id
+                  WHERE 1=1 $filtroCandVotos
+                    AND EXISTS (
+                        SELECT 1 FROM lideranca_membro_secao lms
+                         WHERE lms.membro_id = m.id
+                           AND lms.numeroZona = v.numeroZona
+                           AND lms.numeroSecao = v.numeroSecao
+                    )) AS votos_urnas_membro
+            " : "
+                0 AS qtd_secoes,
+                '' AS secoes_str,
+                0 AS votos_urnas_membro
+            ";
+
+            $sqlMembros = "
+                SELECT m.*,
+                       $colEquipe
+                       $colsMembroSecao
+                  FROM lideranca_membros m
+                 WHERE m.lider_id IN ($inIds)
+                 ORDER BY m.lider_id ASC, m.ativo DESC, votos_urnas_membro DESC, m.nome ASC
+            ";
+            foreach ($pdo->query($sqlMembros) as $mb) {
+                $mExp = (int)($mb['expectativa_votos'] ?? 0);
+                $mUrn = (int)($mb['votos_urnas_membro'] ?? 0);
+                $mb['diferenca'] = $mUrn - $mExp;
+                $mb['pct']       = $mExp > 0 ? round(($mUrn / $mExp) * 100, 1) : null;
+                $membrosPorLider[(int)$mb['lider_id']][] = $mb;
+            }
         }
     }
 }
 
+$temSecoesDelegadasAtivo = ($tabEquipeSecao !== null || $temTabMembroSecao);
 $kpiDifTotal = $kpi['votos_urnas'] - $kpi['meta_liderancas'];
 $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['meta_liderancas']) * 100, 1) : null;
 ?>
@@ -496,7 +613,7 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
         font-weight: bold;
         white-space: nowrap;
     }
-    .b-grupo      { background: #ede5ff; color: #59359a; border: 1px solid #d5c4fa; }
+    .b-equipe     { background: #ede5ff; color: #59359a; border: 1px solid #d5c4fa; }
     .b-individual { background: #e9ecef; color: #495057; }
     .b-coord      { background: #e7f3ff; color: #0a3d62; }
     .b-sec        { background: #fff8e1; color: #8a6d00; }
@@ -537,32 +654,70 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
     }
     .btn-detalhe:hover { background: #59359a; }
 
-    /* Sub-tabela de membros do grupo */
+    /* Sub-painel de equipes e membros */
     tr.row-subgrupo {
         background: #f8f5ff !important;
     }
     .subgrupo-box {
-        padding: 10px 14px;
+        padding: 12px 14px;
         border-left: 4px solid #6f42c1;
         background: #fff;
         border-radius: 6px;
         margin: 4px 0;
     }
     .subgrupo-titulo {
-        font-size: 12.5px;
+        font-size: 13px;
         font-weight: bold;
         color: #59359a;
-        margin-bottom: 8px;
+        margin-bottom: 10px;
         display: flex;
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 8px;
+    }
+    .bloco-equipe {
+        border: 1px solid #e2d9f3;
+        border-radius: 6px;
+        margin-bottom: 10px;
+        overflow: hidden;
+    }
+    .bloco-equipe:last-child { margin-bottom: 0; }
+    .bloco-equipe-cab {
+        background: #f3ecff;
+        padding: 8px 12px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-size: 12.5px;
+        color: #4c2889;
+        border-bottom: 1px solid #e2d9f3;
+    }
+    .bloco-equipe-secoes {
+        background: #faf7ff;
+        padding: 6px 12px;
+        font-size: 11.5px;
+        color: #4c2889;
+        border-bottom: 1px solid #e2d9f3;
+        font-family: 'Courier New', monospace;
+    }
+    .bloco-equipe.sem-eq {
+        border-color: #dee2e6;
+    }
+    .bloco-equipe.sem-eq .bloco-equipe-cab {
+        background: #f1f3f5;
+        color: #495057;
+        border-bottom-color: #dee2e6;
     }
     table.subtable th {
         background: #6f42c1;
         color: #fff;
         font-size: 11.5px;
         padding: 6px 8px;
+    }
+    .bloco-equipe.sem-eq table.subtable th {
+        background: #6c757d;
     }
     table.subtable td {
         font-size: 12px;
@@ -597,8 +752,8 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
         }
         .tabela-wrap { box-shadow: none; padding: 0; }
         tr.row-subgrupo { display: table-row !important; }
-        th { background: #1f3a60 !important; color: #fff !important; -webkit-print-color-adjust: exact; }
-        table.subtable th { background: #6f42c1 !important; color: #fff !important; -webkit-print-color-adjust: exact; }
+        th { background: #1f3a60 !important; color: #fff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        table.subtable th { background: #6f42c1 !important; color: #fff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     }
 </style>
 </head>
@@ -619,7 +774,7 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
     <span class="perfil-tag <?= htmlspecialchars($__classePerfil) ?>"><?= htmlspecialchars($__rotuloPerfil) ?></span>
 </div>
 
-<h1>📊 Relatório de Desempenho das Lideranças</h1>
+<h1>📊 Relatório de Desempenho das Lideranças, Equipes e Membros</h1>
 
 <form method="get" action="relatorio_liderancas.php" class="form-filtros" id="form-relatorio">
     <div class="filtro-item">
@@ -660,9 +815,9 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
     <div class="filtro-item">
         <label for="tipo">Estrutura</label>
         <select name="tipo" id="tipo">
-            <option value="todos"     <?= $filtroTipo === 'todos'     ? 'selected' : '' ?>>Todas (com ou sem grupo)</option>
-            <option value="com_grupo" <?= $filtroTipo === 'com_grupo' ? 'selected' : '' ?>>Somente COM Grupo</option>
-            <option value="sem_grupo" <?= $filtroTipo === 'sem_grupo' ? 'selected' : '' ?>>Somente SEM Grupo (Individual)</option>
+            <option value="todos"      <?= $filtroTipo === 'todos'      ? 'selected' : '' ?>>Todas</option>
+            <option value="com_equipe" <?= $filtroTipo === 'com_equipe' ? 'selected' : '' ?>>Somente COM Equipes/Membros</option>
+            <option value="sem_equipe" <?= $filtroTipo === 'sem_equipe' ? 'selected' : '' ?>>Somente Individuais (sem equipes)</option>
         </select>
     </div>
 
@@ -695,7 +850,7 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
 <?php if (!$mostrarRelatorio): ?>
 
     <div class="aviso-selecione">
-        ⚠️ Selecione o <strong>Ano da Campanha</strong> e o <strong>Candidato</strong> para emitir o relatório de desempenho das lideranças.
+        ⚠️ Selecione o <strong>Ano da Campanha</strong> e o <strong>Candidato</strong> para emitir o relatório de desempenho das lideranças, equipes e membros.
     </div>
 
 <?php else: ?>
@@ -715,22 +870,28 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
             <div class="rotulo">Lideranças Avaliadas</div>
             <div class="valor"><?= number_format($kpi['total_liderancas'], 0, ',', '.') ?></div>
             <div class="mini">
-                <strong><?= $kpi['com_grupo'] ?></strong> com grupo · <strong><?= $kpi['sem_grupo'] ?></strong> individuais
+                <strong><?= $kpi['com_estrutura'] ?></strong> com equipes/membros · <strong><?= $kpi['sem_estrutura'] ?></strong> individuais
             </div>
         </div>
 
         <div class="kpi roxo">
-            <div class="rotulo">Integrantes nos Grupos</div>
-            <div class="valor"><?= number_format($kpi['total_membros'], 0, ',', '.') ?></div>
-            <div class="mini">Membros ativos vinculados</div>
+            <div class="rotulo">Equipes &amp; Membros</div>
+            <div class="valor"><?= number_format($kpi['total_equipes'], 0, ',', '.') ?> <span style="font-size:16px;font-weight:normal;color:#666;">eq.</span></div>
+            <div class="mini">
+                <strong><?= number_format($kpi['total_membros'], 0, ',', '.') ?></strong> membro(s) ativo(s)
+            </div>
         </div>
 
         <div class="kpi laranja">
             <div class="rotulo">Seções Cobertas</div>
             <div class="valor"><?= number_format($kpi['total_secoes'], 0, ',', '.') ?></div>
             <div class="mini">
-                <?= number_format($kpi['secoes_delegadas'], 0, ',', '.') ?> delegadas a grupos ·
-                <?= number_format(max(0, $kpi['total_secoes'] - $kpi['secoes_delegadas']), 0, ',', '.') ?> diretas
+                <?php if ($temSecoesDelegadasAtivo && $kpi['secoes_delegadas'] > 0): ?>
+                    <?= number_format($kpi['secoes_delegadas'], 0, ',', '.') ?> delegadas ·
+                    <?= number_format(max(0, $kpi['total_secoes'] - $kpi['secoes_delegadas']), 0, ',', '.') ?> diretas
+                <?php else: ?>
+                    Total atribuído às lideranças
+                <?php endif; ?>
             </div>
         </div>
 
@@ -738,7 +899,7 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
             <div class="rotulo">Expectativa Total</div>
             <div class="valor"><?= number_format($kpi['meta_liderancas'], 0, ',', '.') ?></div>
             <div class="mini">
-                Soma metas dos grupos: <?= number_format($kpi['meta_grupos'], 0, ',', '.') ?>
+                Soma metas dos membros: <?= number_format($kpi['meta_membros'], 0, ',', '.') ?>
             </div>
         </div>
 
@@ -752,14 +913,14 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
         </div>
     </div>
 
-    <?php if ($kpi['com_grupo'] > 0): ?>
+    <?php if ($kpi['com_estrutura'] > 0): ?>
     <div class="barra-acoes-rel no-print">
         <div style="font-size:13px;color:#555;">
-            💡 Clique em <strong>+ Grupo</strong> na linha da liderança para abrir o desempenho individual de cada membro.
+            💡 Clique em <strong>+ Equipes</strong> na linha da liderança para expandir as equipes e seus respectivos membros.
         </div>
         <div>
             <button type="button" class="btn btn-roxo" id="btn-toggle-todos" style="font-size:12.5px;padding:6px 12px;">
-                👥 Expandir todos os grupos
+                🧩 Expandir todas as equipes
             </button>
         </div>
     </div>
@@ -772,14 +933,14 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
                     <th style="width:38px;">#</th>
                     <th>Liderança</th>
                     <th>Coordenador</th>
-                    <th style="width:130px;">Estrutura</th>
-                    <th class="centro" style="width:120px;">Seções<br><span style="font-weight:normal;font-size:10.5px;">(Total / Delegadas)</span></th>
+                    <th style="width:170px;">Estrutura<br><span style="font-weight:normal;font-size:10.5px;">(Equipes / Membros)</span></th>
+                    <th class="centro" style="width:105px;">Seções</th>
                     <th class="num" style="width:105px;">Meta Liderança</th>
-                    <th class="num" style="width:105px;">Meta Grupo</th>
+                    <th class="num" style="width:105px;">Meta Membros</th>
                     <th class="num" style="width:105px;">Votos Urnas</th>
                     <th class="num" style="width:95px;">Saldo</th>
                     <th style="width:115px;">Atingimento</th>
-                    <th class="no-print" style="width:125px;">Detalhar</th>
+                    <th class="no-print" style="width:155px;">Detalhar</th>
                 </tr>
             </thead>
             <tbody>
@@ -788,23 +949,25 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
                 <?php else: ?>
                     <?php $pos = 1; foreach ($liderancas as $l): ?>
                         <?php
-                        $lid        = (int)$l['id'];
-                        $temGrupo   = $l['tem_grupo'];
-                        $qtdMembros = (int)$l['qtd_membros_ativos'];
-                        $totSec     = (int)$l['total_secoes'];
-                        $delSec     = (int)$l['secoes_delegadas_unicas'];
-                        $metaLider  = (int)$l['meta_lider'];
-                        $metaGrupo  = (int)$l['meta_grupo'];
-                        $votosTot   = (int)$l['votos_urnas_total'];
-                        $dif        = (int)$l['diferenca'];
-                        $pct        = $l['pct'];
+                        $lid          = (int)$l['id'];
+                        $temEstrutura = $l['tem_estrutura'];
+                        $qtdEquipes   = (int)$l['qtd_equipes'];
+                        $qtdMembros   = (int)$l['qtd_membros_ativos'];
+                        $totSec       = (int)$l['total_secoes'];
+                        $delSec       = (int)$l['secoes_delegadas_unicas'];
+                        $metaLider    = (int)$l['meta_lider'];
+                        $metaGrupo    = (int)$l['meta_grupo'];
+                        $votosTot     = (int)$l['votos_urnas_total'];
+                        $dif          = (int)$l['diferenca'];
+                        $pct          = $l['pct'];
 
                         if ($pct === null)   { $pctCls = 'b-zero';     $fillCls = ''; }
                         elseif ($pct >= 100) { $pctCls = 'b-pct-ok';   $fillCls = ''; }
                         elseif ($pct >= 70)  { $pctCls = 'b-pct-med';  $fillCls = 'med'; }
                         else                 { $pctCls = 'b-pct-ruim'; $fillCls = 'ruim'; }
 
-                        $difCls = $dif > 0 ? 'b-pos' : ($dif < 0 ? 'b-neg' : 'b-zero');
+                        $difCls       = $dif > 0 ? 'b-pos' : ($dif < 0 ? 'b-neg' : 'b-zero');
+                        $listaEquipes = $equipesPorLider[$lid] ?? [];
                         $listaMembros = $membrosPorLider[$lid] ?? [];
                         ?>
                         <tr class="row-lider">
@@ -820,15 +983,15 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
                             </td>
                             <td><span class="badge b-coord"><?= htmlspecialchars($l['coordenador_nome']) ?></span></td>
                             <td>
-                                <?php if ($temGrupo): ?>
-                                    <span class="badge b-grupo">👥 Grupo (<?= $qtdMembros ?>)</span>
+                                <?php if ($temEstrutura): ?>
+                                    <span class="badge b-equipe">🧩 <?= $qtdEquipes ?> eq. · <?= $qtdMembros ?> membro(s)</span>
                                 <?php else: ?>
                                     <span class="badge b-individual">👤 Individual</span>
                                 <?php endif; ?>
                             </td>
                             <td class="centro">
                                 <span class="badge b-sec"><?= $totSec ?></span>
-                                <?php if ($temGrupo): ?>
+                                <?php if ($temEstrutura && $delSec > 0): ?>
                                     <div style="font-size:11px;color:#59359a;margin-top:2px;">
                                         <?= $delSec ?> delegadas
                                     </div>
@@ -838,7 +1001,7 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
                                 <?= $metaLider > 0 ? '<span class="badge b-meta">' . number_format($metaLider, 0, ',', '.') . '</span>' : '<span class="vazio">—</span>' ?>
                             </td>
                             <td class="num">
-                                <?php if ($temGrupo): ?>
+                                <?php if ($temEstrutura): ?>
                                     <?= $metaGrupo > 0 ? number_format($metaGrupo, 0, ',', '.') : '<span class="vazio">0</span>' ?>
                                 <?php else: ?>
                                     <span class="vazio">N/A</span>
@@ -865,83 +1028,199 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
                                 <?php endif; ?>
                             </td>
                             <td class="no-print">
-                                <?php if ($temGrupo): ?>
-                                    <button type="button" class="btn-detalhe" data-target="sub-<?= $lid ?>">+ Grupo (<?= count($listaMembros) ?>)</button>
-                                    <a href="lideranca_grupo.php?lider_id=<?= $lid ?>" target="_blank" title="Abrir gestão do grupo" style="font-size:12px;margin-left:4px;text-decoration:none;">⚙️</a>
+                                <?php if ($temEstrutura): ?>
+                                    <button type="button" class="btn-detalhe" data-target="sub-<?= $lid ?>">+ Equipes (<?= $qtdEquipes ?>)</button>
+                                    <a href="gerenciar_equipes.php?lider_id=<?= $lid ?>" target="_blank" title="Gerenciar equipes e membros" style="font-size:12px;margin-left:4px;text-decoration:none;">⚙️</a>
                                 <?php else: ?>
-                                    <a href="lideranca_grupo.php?lider_id=<?= $lid ?>" target="_blank" style="font-size:11.5px;color:#6f42c1;text-decoration:none;">+ Criar grupo</a>
+                                    <a href="gerenciar_equipes.php?lider_id=<?= $lid ?>" target="_blank" style="font-size:11.5px;color:#6f42c1;text-decoration:none;">+ Criar equipe</a>
                                 <?php endif; ?>
                             </td>
                         </tr>
 
-                        <?php if ($temGrupo && $listaMembros): ?>
+                        <?php if ($temEstrutura): ?>
                         <tr class="row-subgrupo" id="sub-<?= $lid ?>" style="display:none;">
                             <td colspan="11">
                                 <div class="subgrupo-box">
                                     <div class="subgrupo-titulo">
-                                        <span>👥 Integrantes do Grupo de <?= htmlspecialchars($l['nome']) ?></span>
+                                        <span>🧩 Equipes e Membros de <?= htmlspecialchars($l['nome']) ?></span>
                                         <span style="font-weight:normal;color:#555;">
-                                            Votos em seções delegadas: <strong><?= number_format((int)$l['votos_urnas_grupo'], 0, ',', '.') ?></strong>
-                                            &nbsp;|&nbsp;
-                                            Votos em seções não delegadas (diretas da liderança): <strong><?= number_format((int)$l['votos_diretos_lider'], 0, ',', '.') ?></strong>
+                                            <?= $qtdEquipes ?> equipe(s) · <?= $qtdMembros ?> membro(s) ativo(s)
+                                            <?php if ($delSec > 0): ?>
+                                                &nbsp;|&nbsp; Votos delegados: <strong><?= number_format((int)$l['votos_urnas_grupo'], 0, ',', '.') ?></strong>
+                                                &nbsp;|&nbsp; Votos diretos: <strong><?= number_format((int)$l['votos_diretos_lider'], 0, ',', '.') ?></strong>
+                                            <?php endif; ?>
                                         </span>
                                     </div>
 
-                                    <table class="subtable">
-                                        <thead>
-                                            <tr>
-                                                <th style="width:35px;">#</th>
-                                                <th>Integrante</th>
-                                                <th>Comunidade / Bairro</th>
-                                                <th class="centro" style="width:70px;">Seções</th>
-                                                <th>Seções Delegadas</th>
-                                                <th class="num" style="width:90px;">Meta</th>
-                                                <th class="num" style="width:95px;">Votos Urnas</th>
-                                                <th class="num" style="width:90px;">Saldo</th>
-                                                <th class="centro" style="width:85px;">% Meta</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            <?php $idxM = 1; foreach ($listaMembros as $mb): ?>
-                                                <?php
-                                                $mExp = (int)$mb['expectativa_votos'];
-                                                $mUrn = (int)$mb['votos_urnas_membro'];
-                                                $mDif = (int)$mb['diferenca'];
-                                                $mPct = $mb['pct'];
-                                                $mDifCls = $mDif > 0 ? 'b-pos' : ($mDif < 0 ? 'b-neg' : 'b-zero');
-                                                if ($mPct === null)   $mPctCls = 'b-zero';
-                                                elseif ($mPct >= 100) $mPctCls = 'b-pct-ok';
-                                                elseif ($mPct >= 70)  $mPctCls = 'b-pct-med';
-                                                else                  $mPctCls = 'b-pct-ruim';
-                                                ?>
-                                                <tr>
-                                                    <td><?= $idxM++ ?></td>
-                                                    <td>
-                                                        <strong><?= htmlspecialchars($mb['nome']) ?></strong>
-                                                        <?= !empty($mb['apelido']) ? ' (' . htmlspecialchars($mb['apelido']) . ')' : '' ?>
-                                                        <?= (int)$mb['ativo'] === 0 ? '<span class="badge b-zero">Inativo</span>' : '' ?>
-                                                    </td>
-                                                    <td><?= !empty($mb['comunidade_bairro']) ? htmlspecialchars($mb['comunidade_bairro']) : '<span class="vazio">—</span>' ?></td>
-                                                    <td class="centro"><span class="badge b-sec"><?= (int)$mb['qtd_secoes'] ?></span></td>
-                                                    <td class="tags-secoes">
-                                                        <?= !empty($mb['secoes_str']) ? htmlspecialchars($mb['secoes_str']) : '<span class="vazio">Nenhuma seção delegada</span>' ?>
-                                                    </td>
-                                                    <td class="num"><?= $mExp > 0 ? number_format($mExp, 0, ',', '.') : '<span class="vazio">—</span>' ?></td>
-                                                    <td class="num"><strong><?= number_format($mUrn, 0, ',', '.') ?></strong></td>
-                                                    <td class="num">
-                                                        <?php if ($mExp > 0 || $mUrn > 0): ?>
-                                                            <span class="badge <?= $mDifCls ?>"><?= ($mDif > 0 ? '+' : '') . number_format($mDif, 0, ',', '.') ?></span>
-                                                        <?php else: ?>
-                                                            <span class="vazio">—</span>
+                                    <?php
+                                    foreach ($listaEquipes as $eq):
+                                        $eqId = (int)$eq['id'];
+                                        $mbEq = array_values(array_filter(
+                                            $listaMembros,
+                                            fn($m) => (int)($m['equipe_id'] ?? 0) === $eqId
+                                        ));
+                                        $metaEq = array_sum(array_map(fn($m) => (int)($m['expectativa_votos'] ?? 0), $mbEq));
+                                        $qtdSecEq = (int)($eq['qtd_secoes_eq'] ?? 0);
+                                        $votosEq  = (int)($eq['votos_urnas_eq'] ?? 0);
+                                    ?>
+                                    <div class="bloco-equipe">
+                                        <div class="bloco-equipe-cab">
+                                            <div>
+                                                <strong>🧩 <?= htmlspecialchars($eq['nome']) ?></strong>
+                                                <?php if (!empty($eq['responsavel_nome'])): ?>
+                                                    &nbsp;·&nbsp; Resp.: <strong>⭐ <?= htmlspecialchars($eq['responsavel_nome']) ?></strong>
+                                                <?php endif; ?>
+                                            </div>
+                                            <div>
+                                                <span class="badge b-equipe"><?= count($mbEq) ?> membro(s)</span>
+                                                <span class="badge b-meta">Meta eq.: <?= number_format($metaEq, 0, ',', '.') ?></span>
+                                                <?php if ($qtdSecEq > 0): ?>
+                                                    <span class="badge b-sec"><?= $qtdSecEq ?> seção(ões)</span>
+                                                    <span class="badge b-urnas"><?= number_format($votosEq, 0, ',', '.') ?> votos</span>
+                                                <?php endif; ?>
+                                            </div>
+                                        </div>
+
+                                        <?php if ($qtdSecEq > 0 && !empty($eq['secoes_eq_str'])): ?>
+                                        <div class="bloco-equipe-secoes">
+                                            <strong>Seções da equipe:</strong> <?= htmlspecialchars($eq['secoes_eq_str']) ?>
+                                        </div>
+                                        <?php endif; ?>
+
+                                        <?php if (!$mbEq): ?>
+                                            <div style="padding:8px 12px;" class="vazio">Nenhum membro vinculado a esta equipe.</div>
+                                        <?php else: ?>
+                                            <table class="subtable">
+                                                <thead>
+                                                    <tr>
+                                                        <th style="width:35px;">#</th>
+                                                        <th>Membro</th>
+                                                        <th>Comunidade / Bairro</th>
+                                                        <th style="width:120px;">Telefone</th>
+                                                        <th class="num" style="width:95px;">Meta</th>
+                                                        <?php if ($temTabMembroSecao): ?>
+                                                            <th class="centro" style="width:65px;">Seções</th>
+                                                            <th>Seções Delegadas</th>
+                                                            <th class="num" style="width:90px;">Votos</th>
+                                                            <th class="num" style="width:85px;">Saldo</th>
+                                                            <th class="centro" style="width:75px;">% Meta</th>
                                                         <?php endif; ?>
-                                                    </td>
-                                                    <td class="centro">
-                                                        <?= $mPct !== null ? '<span class="badge ' . $mPctCls . '">' . number_format($mPct, 1, ',', '.') . '%</span>' : '<span class="vazio">—</span>' ?>
-                                                    </td>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    <?php $idxM = 1; foreach ($mbEq as $mb):
+                                                        $ehResp = ((int)($eq['responsavel_membro_id'] ?? 0) === (int)$mb['id']);
+                                                        $mExp = (int)($mb['expectativa_votos'] ?? 0);
+                                                        $mUrn = (int)($mb['votos_urnas_membro'] ?? 0);
+                                                        $mDif = (int)$mb['diferenca'];
+                                                        $mPct = $mb['pct'];
+                                                        $mDifCls = $mDif > 0 ? 'b-pos' : ($mDif < 0 ? 'b-neg' : 'b-zero');
+                                                        if ($mPct === null)   $mPctCls = 'b-zero';
+                                                        elseif ($mPct >= 100) $mPctCls = 'b-pct-ok';
+                                                        elseif ($mPct >= 70)  $mPctCls = 'b-pct-med';
+                                                        else                  $mPctCls = 'b-pct-ruim';
+                                                    ?>
+                                                        <tr>
+                                                            <td><?= $idxM++ ?></td>
+                                                            <td>
+                                                                <?= $ehResp ? '⭐ ' : '' ?><strong><?= htmlspecialchars($mb['nome']) ?></strong>
+                                                                <?= !empty($mb['apelido']) ? ' (' . htmlspecialchars($mb['apelido']) . ')' : '' ?>
+                                                                <?= (int)$mb['ativo'] === 0 ? '<span class="badge b-zero">Inativo</span>' : '' ?>
+                                                            </td>
+                                                            <td><?= !empty($mb['comunidade_bairro']) ? htmlspecialchars($mb['comunidade_bairro']) : '<span class="vazio">—</span>' ?></td>
+                                                            <td><?= !empty($mb['telefone']) ? htmlspecialchars($mb['telefone']) : '<span class="vazio">—</span>' ?></td>
+                                                            <td class="num"><?= $mExp > 0 ? number_format($mExp, 0, ',', '.') : '<span class="vazio">—</span>' ?></td>
+                                                            <?php if ($temTabMembroSecao): ?>
+                                                                <td class="centro"><span class="badge b-sec"><?= (int)$mb['qtd_secoes'] ?></span></td>
+                                                                <td class="tags-secoes"><?= !empty($mb['secoes_str']) ? htmlspecialchars($mb['secoes_str']) : '<span class="vazio">—</span>' ?></td>
+                                                                <td class="num"><strong><?= number_format($mUrn, 0, ',', '.') ?></strong></td>
+                                                                <td class="num">
+                                                                    <?php if ($mExp > 0 || $mUrn > 0): ?>
+                                                                        <span class="badge <?= $mDifCls ?>"><?= ($mDif > 0 ? '+' : '') . number_format($mDif, 0, ',', '.') ?></span>
+                                                                    <?php else: ?><span class="vazio">—</span><?php endif; ?>
+                                                                </td>
+                                                                <td class="centro"><?= $mPct !== null ? '<span class="badge ' . $mPctCls . '">' . number_format($mPct, 1, ',', '.') . '%</span>' : '<span class="vazio">—</span>' ?></td>
+                                                            <?php endif; ?>
+                                                        </tr>
+                                                    <?php endforeach; ?>
+                                                </tbody>
+                                            </table>
+                                        <?php endif; ?>
+                                    </div>
+                                    <?php endforeach; ?>
+
+                                    <?php
+                                    $mbSemEq = array_values(array_filter(
+                                        $listaMembros,
+                                        fn($m) => empty($m['equipe_id']) || (int)$m['equipe_id'] === 0
+                                    ));
+                                    if ($mbSemEq):
+                                        $metaSemEq = array_sum(array_map(fn($m) => (int)($m['expectativa_votos'] ?? 0), $mbSemEq));
+                                    ?>
+                                    <div class="bloco-equipe sem-eq">
+                                        <div class="bloco-equipe-cab">
+                                            <strong>👤 Membros sem equipe definida</strong>
+                                            <div>
+                                                <span class="badge b-zero"><?= count($mbSemEq) ?> membro(s)</span>
+                                                <span class="badge b-meta">Meta: <?= number_format($metaSemEq, 0, ',', '.') ?></span>
+                                            </div>
+                                        </div>
+                                        <table class="subtable">
+                                            <thead>
+                                                <tr>
+                                                    <th style="width:35px;">#</th>
+                                                    <th>Membro</th>
+                                                    <th>Comunidade / Bairro</th>
+                                                    <th style="width:120px;">Telefone</th>
+                                                    <th class="num" style="width:95px;">Meta</th>
+                                                    <?php if ($temTabMembroSecao): ?>
+                                                        <th class="centro" style="width:65px;">Seções</th>
+                                                        <th>Seções Delegadas</th>
+                                                        <th class="num" style="width:90px;">Votos</th>
+                                                        <th class="num" style="width:85px;">Saldo</th>
+                                                        <th class="centro" style="width:75px;">% Meta</th>
+                                                    <?php endif; ?>
                                                 </tr>
-                                            <?php endforeach; ?>
-                                        </tbody>
-                                    </table>
+                                            </thead>
+                                            <tbody>
+                                                <?php $idxM = 1; foreach ($mbSemEq as $mb):
+                                                    $mExp = (int)($mb['expectativa_votos'] ?? 0);
+                                                    $mUrn = (int)($mb['votos_urnas_membro'] ?? 0);
+                                                    $mDif = (int)$mb['diferenca'];
+                                                    $mPct = $mb['pct'];
+                                                    $mDifCls = $mDif > 0 ? 'b-pos' : ($mDif < 0 ? 'b-neg' : 'b-zero');
+                                                    if ($mPct === null)   $mPctCls = 'b-zero';
+                                                    elseif ($mPct >= 100) $mPctCls = 'b-pct-ok';
+                                                    elseif ($mPct >= 70)  $mPctCls = 'b-pct-med';
+                                                    else                  $mPctCls = 'b-pct-ruim';
+                                                ?>
+                                                    <tr>
+                                                        <td><?= $idxM++ ?></td>
+                                                        <td>
+                                                            <strong><?= htmlspecialchars($mb['nome']) ?></strong>
+                                                            <?= !empty($mb['apelido']) ? ' (' . htmlspecialchars($mb['apelido']) . ')' : '' ?>
+                                                            <?= (int)$mb['ativo'] === 0 ? '<span class="badge b-zero">Inativo</span>' : '' ?>
+                                                        </td>
+                                                        <td><?= !empty($mb['comunidade_bairro']) ? htmlspecialchars($mb['comunidade_bairro']) : '<span class="vazio">—</span>' ?></td>
+                                                        <td><?= !empty($mb['telefone']) ? htmlspecialchars($mb['telefone']) : '<span class="vazio">—</span>' ?></td>
+                                                        <td class="num"><?= $mExp > 0 ? number_format($mExp, 0, ',', '.') : '<span class="vazio">—</span>' ?></td>
+                                                        <?php if ($temTabMembroSecao): ?>
+                                                            <td class="centro"><span class="badge b-sec"><?= (int)$mb['qtd_secoes'] ?></span></td>
+                                                            <td class="tags-secoes"><?= !empty($mb['secoes_str']) ? htmlspecialchars($mb['secoes_str']) : '<span class="vazio">—</span>' ?></td>
+                                                            <td class="num"><strong><?= number_format($mUrn, 0, ',', '.') ?></strong></td>
+                                                            <td class="num">
+                                                                <?php if ($mExp > 0 || $mUrn > 0): ?>
+                                                                    <span class="badge <?= $mDifCls ?>"><?= ($mDif > 0 ? '+' : '') . number_format($mDif, 0, ',', '.') ?></span>
+                                                                <?php else: ?><span class="vazio">—</span><?php endif; ?>
+                                                            </td>
+                                                            <td class="centro"><?= $mPct !== null ? '<span class="badge ' . $mPctCls . '">' . number_format($mPct, 1, ',', '.') . '%</span>' : '<span class="vazio">—</span>' ?></td>
+                                                        <?php endif; ?>
+                                                    </tr>
+                                                <?php endforeach; ?>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    <?php endif; ?>
                                 </div>
                             </td>
                         </tr>
@@ -953,7 +1232,7 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
                         <td colspan="4" style="text-align:right;">TOTAL CONSOLIDADO:</td>
                         <td class="centro"><?= number_format($kpi['total_secoes'], 0, ',', '.') ?></td>
                         <td class="num"><?= number_format($kpi['meta_liderancas'], 0, ',', '.') ?></td>
-                        <td class="num"><?= number_format($kpi['meta_grupos'], 0, ',', '.') ?></td>
+                        <td class="num"><?= number_format($kpi['meta_membros'], 0, ',', '.') ?></td>
                         <td class="num"><?= number_format($kpi['votos_urnas'], 0, ',', '.') ?></td>
                         <td class="num"><?= ($kpiDifTotal > 0 ? '+' : '') . number_format($kpiDifTotal, 0, ',', '.') ?></td>
                         <td><?= $kpiPctTotal !== null ? number_format($kpiPctTotal, 1, ',', '.') . '%' : '—' ?></td>
@@ -968,7 +1247,6 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
 
 <script>
 (function () {
-    // Expandir / recolher grupo individual
     document.querySelectorAll('.btn-detalhe').forEach(btn => {
         btn.addEventListener('click', function () {
             const targetId = this.getAttribute('data-target');
@@ -980,7 +1258,6 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
         });
     });
 
-    // Expandir / recolher todos os grupos
     const btnTodos = document.getElementById('btn-toggle-todos');
     if (btnTodos) {
         let expandido = false;
@@ -992,7 +1269,7 @@ $kpiPctTotal = $kpi['meta_liderancas'] > 0 ? round(($kpi['votos_urnas'] / $kpi['
             document.querySelectorAll('.btn-detalhe').forEach(b => {
                 b.textContent = b.textContent.replace(expandido ? '+ ' : '− ', expandido ? '− ' : '+ ');
             });
-            this.textContent = expandido ? '👥 Recolher todos os grupos' : '👥 Expandir todos os grupos';
+            this.textContent = expandido ? '🧩 Recolher todas as equipes' : '🧩 Expandir todas as equipes';
         });
     }
 })();

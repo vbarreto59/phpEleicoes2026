@@ -87,10 +87,18 @@ $temExpectativaCoord     = in_array('expectativa_votos', $colunasCoord, true);
 $temTabMunicipio  = false;
 $temTabCoordSecao = false;
 $temTabGrupo      = false;
+$temTabEquipes    = false;
+$temColEquipe     = false;
 try {
     $temTabMunicipio  = (bool)$pdo->query("SHOW TABLES LIKE 'coordenador_municipio'")->fetchColumn();
     $temTabCoordSecao = (bool)$pdo->query("SHOW TABLES LIKE 'coordenador_secao'")->fetchColumn();
     $temTabGrupo      = (bool)$pdo->query("SHOW TABLES LIKE 'lideranca_membros'")->fetchColumn();
+    $temTabEquipes    = (bool)$pdo->query("SHOW TABLES LIKE 'lideranca_equipes'")->fetchColumn();
+    if ($temTabGrupo && $temTabEquipes) {
+        foreach ($pdo->query("SHOW COLUMNS FROM lideranca_membros") as $c) {
+            if ($c['Field'] === 'equipe_id') { $temColEquipe = true; break; }
+        }
+    }
 } catch (Exception $e) { /* mantém false */ }
 
 // ============================================================
@@ -113,6 +121,47 @@ if (isset($_GET['ajax'])) {
             $stmt = $pdo->prepare($sql);
             $stmt->execute($pars);
             echo json_encode(['ok' => true, 'coordenadores' => $stmt->fetchAll()]);
+            exit;
+        }
+
+        // Visualização de equipes e membros no modal
+        if ($acao === 'equipes_membros') {
+            $liderId = (int)($_GET['lider_id'] ?? 0);
+            if ($liderId <= 0) throw new Exception('Liderança inválida.');
+
+            $equipes = [];
+            if ($temTabEquipes) {
+                $stmtEq = $pdo->prepare("
+                    SELECT e.id, e.nome, e.descricao, e.ativo, e.responsavel_membro_id,
+                           resp.nome AS responsavel_nome, resp.telefone AS responsavel_telefone
+                      FROM lideranca_equipes e
+                      LEFT JOIN lideranca_membros resp ON resp.id = e.responsavel_membro_id
+                     WHERE e.lider_id = :lid
+                     ORDER BY e.nome
+                ");
+                $stmtEq->execute([':lid' => $liderId]);
+                $equipes = $stmtEq->fetchAll();
+            }
+
+            $membros = [];
+            if ($temTabGrupo) {
+                $colEq = $temColEquipe ? "m.equipe_id" : "NULL AS equipe_id";
+                $stmtMb = $pdo->prepare("
+                    SELECT m.id, $colEq, m.nome, m.apelido, m.comunidade_bairro,
+                           m.telefone, m.expectativa_votos, m.ativo
+                      FROM lideranca_membros m
+                     WHERE m.lider_id = :lid
+                     ORDER BY m.nome
+                ");
+                $stmtMb->execute([':lid' => $liderId]);
+                $membros = $stmtMb->fetchAll();
+            }
+
+            echo json_encode([
+                'ok'      => true,
+                'equipes' => $equipes,
+                'membros' => $membros,
+            ]);
             exit;
         }
 
@@ -446,6 +495,10 @@ if ($mostrarLista) {
         ? "(SELECT COUNT(*) FROM lideranca_membros m WHERE m.lider_id = l.id AND m.ativo = 1) AS qtd_grupo,"
         : "0 AS qtd_grupo,";
 
+    $colQtdEquipes = $temTabEquipes
+        ? "(SELECT COUNT(*) FROM lideranca_equipes e WHERE e.lider_id = l.id) AS qtd_equipes,"
+        : "0 AS qtd_equipes,";
+
     $sql = "
         SELECT l.*,
             c.nome  AS coordenador_nome,
@@ -459,6 +512,7 @@ if ($mostrarLista) {
               WHERE ls.lider_id = l.id) AS qtd_secoes,
 
             $colQtdGrupo
+            $colQtdEquipes
 
             $expL AS votos_esperados,
 
@@ -469,14 +523,7 @@ if ($mostrarLista) {
                     SELECT ls.numeroZona, ls.numeroSecao
                       FROM lider_secao ls
                      WHERE ls.lider_id = l.id
-                )) AS votos_urnas,
-
-            (SELECT GROUP_CONCAT(
-                        CONCAT('#Z', ls.numeroZona, '-S', ls.numeroSecao)
-                        ORDER BY ls.numeroZona, ls.numeroSecao
-                        SEPARATOR ', ')
-               FROM lider_secao ls
-              WHERE ls.lider_id = l.id) AS secoes_str
+                )) AS votos_urnas
 
         FROM liderancas l
         INNER JOIN coordenadores c ON c.id = l.coordenador_id
@@ -495,7 +542,6 @@ foreach ($liderancas as &$l) {
     $l['pct']       = $esp > 0 ? round(($urn / $esp) * 100, 1) : null;
     $univ           = (int)$l['universo_secoes'];
     $l['cobertura'] = $univ > 0 ? round(((int)$l['qtd_secoes'] / $univ) * 100, 1) : 0;
-    $l['secoes_str']= $l['secoes_str'] ?? '';
 }
 unset($l);
 
@@ -518,7 +564,7 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Lideranças</title>
+<title>Cad. Lideranças</title>
 <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
 <style>
     body { font-family: Arial, sans-serif; margin: 20px; background:#f7f7f7; color:#333; }
@@ -545,6 +591,10 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
     .btn-excluir:hover { background:#b02a37; }
     .btn-sec   { background:#fd7e14; color:#fff; font-size:12px; padding:5px 10px; }
     .btn-sec:hover { background:#d96610; }
+    .btn-ver-sec { background:#e6f0fa; color:#0069d9; border:1px solid #b8d4f5; font-size:12px; padding:5px 10px; font-weight:bold; }
+    .btn-ver-sec:hover { background:#0069d9; color:#fff; }
+    .btn-ver-eq { background:#f3e8ff; color:#6f42c1; border:1px solid #d8b4fe; font-size:12px; padding:5px 10px; font-weight:bold; }
+    .btn-ver-eq:hover { background:#6f42c1; color:#fff; }
     .btn-grupo { background:#6f42c1; color:#fff; font-size:12px; padding:5px 10px; }
     .btn-grupo:hover { background:#59359a; }
     .btn-salvar { background:#28a745; color:#fff; padding:10px 18px; font-size:14px; }
@@ -577,7 +627,7 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
     }
 
     table { border-collapse: collapse; width:100%; background:#fff; margin-bottom:15px; }
-    th, td { border:1px solid #ddd; padding:8px 10px; text-align:left; vertical-align:top; font-size:13px; }
+    th, td { border:1px solid #ddd; padding:8px 10px; text-align:left; vertical-align:middle; font-size:13px; }
     th { background:#0069d9; color:#fff; }
     tr:nth-child(even) { background:#f9f9f9; }
     tr:hover { background:#eef6ff; }
@@ -602,30 +652,6 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
     .badge-sec   { background:#fff8e1; color:#8a6d00; }
     .vazio { color:#999; font-style:italic; font-size:12px; }
 
-    .lista-secoes {
-        font-family: 'Courier New', monospace;
-        font-size:11.5px;
-        color:#0a3d62;
-        background:#f4f9ff;
-        border-left:3px solid #0069d9;
-        padding:6px 8px;
-        border-radius:4px;
-        max-height:90px;
-        overflow:auto;
-        line-height:1.6;
-        word-break:break-all;
-    }
-    .lista-secoes .tag {
-        display:inline-block;
-        background:#e6f0fa;
-        color:#0069d9;
-        padding:1px 5px;
-        border-radius:3px;
-        margin:1px 2px 1px 0;
-        font-size:11px;
-        font-weight:bold;
-    }
-
     .progresso {
         background:#eee; height:8px; border-radius:4px; overflow:hidden; margin-top:4px;
     }
@@ -638,6 +664,7 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
     .modal { background:#fff; border-radius: 10px; max-width: 720px; width: 100%;
         max-height: 92vh; overflow-y: auto; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
     .modal.modal-sec { max-width: 1100px; }
+    .modal.modal-view { max-width: 820px; }
     .modal-header { padding: 16px 22px; border-bottom: 1px solid #eee;
         display: flex; justify-content: space-between; align-items: center; }
     .modal-header h2 { margin: 0; font-size: 18px; color:#0069d9; }
@@ -698,91 +725,49 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
         font-size:11px; font-weight:bold; }
 
     /* modal distribuir */
-    .split {
-        display:grid; grid-template-columns:1fr 1fr; gap:14px;
-        min-height:400px;
-    }
-    .split .col {
-        background:#fafafa; border:1px solid #e5e5e5; border-radius:6px;
-        display:flex; flex-direction:column;
-    }
-    .split .col h3 {
-        margin:0; padding:10px 12px; font-size:13px; color:#fff;
-        border-radius:5px 5px 0 0; display:flex; align-items:center; gap:8px;
-    }
-    .split .col h3 .cont {
-        background:rgba(255,255,255,.3); border-radius:10px;
-        padding:1px 8px; font-size:11px;
-    }
+    .split { display:grid; grid-template-columns:1fr 1fr; gap:14px; min-height:400px; }
+    .split .col { background:#fafafa; border:1px solid #e5e5e5; border-radius:6px; display:flex; flex-direction:column; }
+    .split .col h3 { margin:0; padding:10px 12px; font-size:13px; color:#fff; border-radius:5px 5px 0 0; display:flex; align-items:center; gap:8px; }
+    .split .col h3 .cont { background:rgba(255,255,255,.3); border-radius:10px; padding:1px 8px; font-size:11px; }
     .split .col.disp h3 { background:#0069d9; }
     .split .col.atrib h3 { background:#28a745; }
-    .split .filtros-col {
-        display:flex; gap:8px; padding:10px; background:#fff;
-        border-bottom:1px solid #e5e5e5; flex-wrap:wrap;
-    }
-    .split .filtros-col input[type=text] {
-        padding:6px 8px; border:1px solid #ccc; border-radius:4px;
-        font-size:12px; font-family:inherit; flex:1; min-width:100px;
-    }
+    .split .filtros-col { display:flex; gap:8px; padding:10px; background:#fff; border-bottom:1px solid #e5e5e5; flex-wrap:wrap; }
+    .split .filtros-col input[type=text] { padding:6px 8px; border:1px solid #ccc; border-radius:4px; font-size:12px; font-family:inherit; flex:1; min-width:100px; }
     .split .filtros-col .input-zona { flex:0 0 90px; min-width:90px; }
-    .split .lista {
-        flex:1; overflow:auto; padding:8px; max-height:380px;
-        background:#fff; margin:0;
-    }
-    .split .lista label {
-        display:flex; align-items:center; gap:8px; padding:5px 6px;
-        border-radius:4px; font-size:12px; cursor:pointer;
-    }
+    .split .lista { flex:1; overflow:auto; padding:8px; max-height:380px; background:#fff; margin:0; }
+    .split .lista label { display:flex; align-items:center; gap:8px; padding:5px 6px; border-radius:4px; font-size:12px; cursor:pointer; }
     .split .lista label:hover { background:#eef6ff; }
     .split .lista input[type=checkbox] { transform:scale(1.15); }
     .split .lista .mun { color:#666; font-size:11px; margin-left:auto; }
-    .split .acao {
-        padding:10px; border-top:1px solid #e5e5e5; background:#fff;
-        display:flex; gap:8px; align-items:center; flex-wrap:wrap;
-        border-radius:0 0 5px 5px;
-    }
+    .split .acao { padding:10px; border-top:1px solid #e5e5e5; background:#fff; display:flex; gap:8px; align-items:center; flex-wrap:wrap; border-radius:0 0 5px 5px; }
     .split .acao .info-mini { font-size:11px; color:#666; margin-left:auto; }
-    .stats-row {
-        display:flex; gap:14px; margin-bottom:14px; flex-wrap:wrap;
-    }
-    .stats-row .stat {
-        background:#fff; border-radius:6px; padding:8px 14px;
-        border-left:3px solid #0069d9; font-size:12px; min-width:130px;
-    }
+    .stats-row { display:flex; gap:14px; margin-bottom:14px; flex-wrap:wrap; }
+    .stats-row .stat { background:#fff; border-radius:6px; padding:8px 14px; border-left:3px solid #0069d9; font-size:12px; min-width:130px; }
     .stats-row .stat .n { font-size:20px; font-weight:bold; color:#0069d9; display:block; }
     .stats-row .stat.verde { border-left-color:#28a745; } .stats-row .stat.verde .n { color:#28a745; }
     .stats-row .stat.roxo  { border-left-color:#6f42c1; } .stats-row .stat.roxo  .n { color:#6f42c1; }
     .stats-row .stat.laranja { border-left-color:#fd7e14; } .stats-row .stat.laranja .n { color:#fd7e14; }
 
-    .sec-info {
-        background:#eef6ff; border-left:4px solid #0069d9;
-        padding:10px 14px; border-radius:6px; font-size:12.5px;
-        margin-bottom:14px; color:#333;
+    .sec-info { background:#eef6ff; border-left:4px solid #0069d9; padding:10px 14px; border-radius:6px; font-size:12.5px; margin-bottom:14px; color:#333; }
+    .secoes-preview { background:#fff; border:1px solid #e5e5e5; border-radius:6px; padding:10px 12px; margin-bottom:14px; font-family:'Courier New', monospace; font-size:11.5px; color:#0a3d62; max-height:90px; overflow:auto; word-break:break-all; line-height:1.7; }
+    .secoes-preview .tag { display:inline-block; background:#e6f0fa; color:#0069d9; padding:1px 5px; border-radius:3px; margin:1px 3px 1px 0; font-size:11px; font-weight:bold; }
+
+    /* Cards de equipes no modal */
+    .card-equipe {
+        border:1px solid #e2d9f3; border-left:4px solid #6f42c1;
+        border-radius:6px; margin-bottom:12px; background:#fff; overflow:hidden;
     }
-    .secoes-preview {
-        background:#fff;
-        border:1px solid #e5e5e5;
-        border-radius:6px;
-        padding:10px 12px;
-        margin-bottom:14px;
-        font-family:'Courier New', monospace;
-        font-size:11.5px;
-        color:#0a3d62;
-        max-height:90px;
-        overflow:auto;
-        word-break:break-all;
-        line-height:1.7;
+    .card-equipe .cab {
+        background:#f8f5ff; padding:9px 14px; display:flex; justify-content:space-between;
+        align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid #ede6fa;
     }
-    .secoes-preview .tag {
-        display:inline-block;
-        background:#e6f0fa;
-        color:#0069d9;
-        padding:1px 5px;
-        border-radius:3px;
-        margin:1px 3px 1px 0;
-        font-size:11px;
-        font-weight:bold;
+    .card-equipe .cab strong { color:#4c2889; font-size:14px; }
+    .card-equipe .corpo { padding:8px 14px; }
+    .membro-linha {
+        display:flex; justify-content:space-between; align-items:center;
+        padding:5px 0; border-bottom:1px dashed #eee; font-size:12.5px; gap:10px;
     }
+    .membro-linha:last-child { border-bottom:none; }
 </style>
 </head>
 <body>
@@ -808,7 +793,7 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
     <?php endif; ?>
 </div>
 
-<h1>Lideranças</h1>
+<h1>Cadastro de Lideranças</h1>
 
 <form method="get" action="cadastrar_liderancas.php" class="form-filtros" id="form-filtros">
     <label for="ano">Ano:</label>
@@ -901,13 +886,13 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
                 <th>Liderança</th>
                 <th>Coordenador</th>
                 <th style="width:170px;">Cobertura</th>
-                <th>Seções atribuídas</th>
+                <th class="centro" style="width:155px;">Seções atribuídas</th>
                 <th class="centro" style="width:70px;">Ativa</th>
                 <th class="num" style="width:100px;">Esperados</th>
                 <th class="num" style="width:100px;">Votos</th>
                 <th class="num" style="width:80px;">Dif.</th>
                 <th class="centro" style="width:60px;">%</th>
-                <th style="width:295px;">Ações</th>
+                <th style="width:330px;">Ações</th>
             </tr>
         </thead>
         <tbody>
@@ -932,6 +917,7 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
                     $univ = (int)$l['universo_secoes'];
                     $minhas = (int)$l['qtd_secoes'];
                     $qtdGrupo = (int)($l['qtd_grupo'] ?? 0);
+                    $qtdEquipes = (int)($l['qtd_equipes'] ?? 0);
                     $cob = $l['cobertura'];
                     ?>
                     <tr data-id="<?= (int)$l['id'] ?>">
@@ -955,19 +941,15 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
                                 <?= number_format($cob,1,',','.') ?>% do coordenador
                             </div>
                         </td>
-                        <td>
-                            <?php if (!empty($l['secoes_str'])): ?>
-                                <div class="lista-secoes" title="<?= htmlspecialchars($l['secoes_str']) ?>">
-                                    <?php
-                                    $itens = array_map('trim', explode(',', $l['secoes_str']));
-                                    foreach ($itens as $it):
-                                        if ($it === '') continue;
-                                    ?>
-                                        <span class="tag"><?= htmlspecialchars($it) ?></span>
-                                    <?php endforeach; ?>
-                                </div>
+                        <td class="centro">
+                            <?php if ($minhas > 0): ?>
+                                <button type="button" class="btn btn-ver-sec"
+                                        data-id="<?= (int)$l['id'] ?>"
+                                        data-nome="<?= htmlspecialchars($l['nome']) ?>">
+                                    👁️ Ver seções (<?= $minhas ?>)
+                                </button>
                             <?php else: ?>
-                                <span class="vazio">Nenhuma seção atribuída.</span>
+                                <span class="vazio">Nenhuma seção</span>
                             <?php endif; ?>
                         </td>
                         <td class="centro">
@@ -992,13 +974,19 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
                                         data-nome="<?= htmlspecialchars($l['nome']) ?>"
                                         data-coordenador-id="<?= (int)$l['coordenador_id'] ?>"
                                         data-coordenador-nome="<?= htmlspecialchars($l['coordenador_nome']) ?>">
-                                    📋 Seções (<?= $minhas ?>)
+                                    📋 Distribuir (<?= $minhas ?>)
+                                </button>
+
+                                <button type="button" class="btn btn-ver-eq"
+                                        data-id="<?= (int)$l['id'] ?>"
+                                        data-nome="<?= htmlspecialchars($l['nome']) ?>">
+                                    🧩 Equipes (<?= $qtdEquipes ?> / <?= $qtdGrupo ?>)
                                 </button>
 
                                 <a href="lideranca_grupo_planilha.php?lider_id=<?= (int)$l['id'] ?>"
                                    target="_blank" rel="noopener noreferrer"
                                    class="btn btn-grupo">
-                                    👥 Grupo (<?= $qtdGrupo ?>)
+                                    📊 Planilha
                                 </a>
 
                                 <?php if ($__ehAdmin): ?>
@@ -1093,6 +1081,49 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
                 <button type="submit" class="btn btn-salvar" id="btn-salvar">Salvar</button>
             </div>
         </form>
+    </div>
+</div>
+
+<!-- =================== MODAL VISUALIZAR SEÇÕES ATRIBUÍDAS =================== -->
+<div class="modal-overlay" id="modal-ver-sec">
+    <div class="modal modal-view">
+        <div class="modal-header">
+            <h2 id="vs-titulo">Seções Atribuídas</h2>
+            <button type="button" class="fechar" id="vs-fechar">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div style="margin-bottom:10px;display:flex;gap:8px;align-items:center;">
+                <input type="text" id="vs-filtro" placeholder="Filtrar por zona, seção, município, bairro ou local..."
+                       style="flex:1;padding:7px 10px;border:1px solid #ccc;border-radius:4px;font-size:13px;">
+                <span class="badge badge-sec" id="vs-total">0 seções</span>
+            </div>
+            <div id="vs-conteudo" style="max-height:420px;overflow-y:auto;"></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-cancelar" id="vs-fechar-2">Fechar</button>
+        </div>
+    </div>
+</div>
+
+<!-- =================== MODAL VISUALIZAR EQUIPES E MEMBROS =================== -->
+<div class="modal-overlay" id="modal-ver-eq">
+    <div class="modal modal-view">
+        <div class="modal-header">
+            <h2 id="ve-titulo" style="color:#6f42c1;">Equipes e Membros</h2>
+            <button type="button" class="fechar" id="ve-fechar">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+                <span id="ve-resumo" style="font-size:13px;color:#555;"></span>
+                <a href="#" id="ve-link-gerenciar" target="_blank" rel="noopener noreferrer" class="btn btn-grupo">
+                    ⚙️ Gerenciar Equipes
+                </a>
+            </div>
+            <div id="ve-conteudo" style="max-height:440px;overflow-y:auto;"></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-cancelar" id="ve-fechar-2">Fechar</button>
+        </div>
     </div>
 </div>
 
@@ -1304,6 +1335,152 @@ $totalPct = $totalEsperados > 0 ? round(($totalUrnas / $totalEsperados) * 100, 1
                 .then(j => j.ok ? location.reload() : alert('Erro: ' + j.msg))
                 .catch(() => alert('Erro de rede.'));
         });
+
+        /* ================== MODAL VER SEÇÕES ================== */
+        const $modalVerSec = jQuery('#modal-ver-sec');
+        let vsLista = [];
+
+        function renderVerSecoes() {
+            const f = (jQuery('#vs-filtro').val() || '').toLowerCase().trim();
+            const list = vsLista.filter(s => {
+                if (!f) return true;
+                return (String(s.numeroZona) + ' ' + String(s.numeroSecao) + ' ' +
+                        (s.nomeMunicipio || '') + ' ' + (s.bairro || '') + ' ' + (s.nomeLocal || '')
+                ).toLowerCase().includes(f);
+            });
+            jQuery('#vs-total').text(list.length + ' seção(ões)');
+            if (!list.length) {
+                jQuery('#vs-conteudo').html('<div style="padding:20px;text-align:center;color:#999;">Nenhuma seção encontrada.</div>');
+                return;
+            }
+            let html = '<table style="width:100%;margin:0;"><thead><tr>'
+                     + '<th style="width:110px;">Zona/Seção</th>'
+                     + '<th>Município</th>'
+                     + '<th>Bairro</th>'
+                     + '<th>Local de votação</th>'
+                     + '</tr></thead><tbody>';
+            list.forEach(s => {
+                html += '<tr>'
+                     +    '<td><span class="badge badge-zona">' + fmtSecao(s) + '</span></td>'
+                     +    '<td>' + escapeHtml(s.nomeMunicipio || '—') + '</td>'
+                     +    '<td>' + escapeHtml(s.bairro || '—') + '</td>'
+                     +    '<td>' + escapeHtml(s.nomeLocal || '—') + '</td>'
+                     +  '</tr>';
+            });
+            html += '</tbody></table>';
+            jQuery('#vs-conteudo').html(html);
+        }
+
+        jQuery(document).on('click', '.btn-ver-sec', function () {
+            const lid = parseInt(jQuery(this).data('id'));
+            const nome = jQuery(this).data('nome');
+            jQuery('#vs-titulo').text('📋 Seções Atribuídas — ' + nome);
+            jQuery('#vs-filtro').val('');
+            jQuery('#vs-conteudo').html('<div style="padding:20px;text-align:center;color:#999;">Carregando...</div>');
+            $modalVerSec.addClass('aberto');
+
+            fetch('cadastrar_liderancas.php?ajax=secoes_atribuidas&lider_id=' + lid)
+                .then(r => r.json())
+                .then(j => {
+                    vsLista = j.secoes || [];
+                    renderVerSecoes();
+                })
+                .catch(() => jQuery('#vs-conteudo').html('<div style="padding:20px;color:#dc3545;">Erro ao carregar seções.</div>'));
+        });
+
+        jQuery('#vs-filtro').on('input', renderVerSecoes);
+        jQuery('#vs-fechar, #vs-fechar-2').on('click', () => $modalVerSec.removeClass('aberto'));
+        $modalVerSec.on('click', function (e) { if (e.target === this) $modalVerSec.removeClass('aberto'); });
+
+        /* ================== MODAL VER EQUIPES E MEMBROS ================== */
+        const $modalVerEq = jQuery('#modal-ver-eq');
+
+        jQuery(document).on('click', '.btn-ver-eq', function () {
+            const lid = parseInt(jQuery(this).data('id'));
+            const nome = jQuery(this).data('nome');
+            jQuery('#ve-titulo').text('🧩 Equipes e Membros — ' + nome);
+            jQuery('#ve-link-gerenciar').attr('href', 'gerenciar_equipes.php?lider_id=' + lid);
+            jQuery('#ve-resumo').text('');
+            jQuery('#ve-conteudo').html('<div style="padding:20px;text-align:center;color:#999;">Carregando...</div>');
+            $modalVerEq.addClass('aberto');
+
+            fetch('cadastrar_liderancas.php?ajax=equipes_membros&lider_id=' + lid)
+                .then(r => r.json())
+                .then(j => {
+                    if (!j.ok) {
+                        jQuery('#ve-conteudo').html('<div style="padding:20px;color:#dc3545;">' + escapeHtml(j.msg) + '</div>');
+                        return;
+                    }
+                    const equipes = j.equipes || [];
+                    const membros = j.membros || [];
+                    jQuery('#ve-resumo').html(
+                        '<strong>' + equipes.length + '</strong> equipe(s) · <strong>' + membros.length + '</strong> membro(s) cadastrado(s)'
+                    );
+
+                    if (!equipes.length && !membros.length) {
+                        jQuery('#ve-conteudo').html('<div style="padding:20px;text-align:center;color:#999;">Nenhuma equipe ou membro cadastrado para esta liderança.</div>');
+                        return;
+                    }
+
+                    let html = '';
+                    equipes.forEach(eq => {
+                        const mbEq = membros.filter(m => parseInt(m.equipe_id || 0) === parseInt(eq.id));
+                        const respHtml = eq.responsavel_nome
+                            ? ' · Resp.: <strong>' + escapeHtml(eq.responsavel_nome) + '</strong>'
+                            : '';
+                        html += '<div class="card-equipe">'
+                             +    '<div class="cab">'
+                             +      '<div><strong>🧩 ' + escapeHtml(eq.nome) + '</strong>' + respHtml + '</div>'
+                             +      '<span class="badge badge-coord">' + mbEq.length + ' membro(s)</span>'
+                             +    '</div>'
+                             +    '<div class="corpo">';
+                        if (!mbEq.length) {
+                            html += '<div class="vazio" style="padding:6px 0;">Nenhum membro alocado nesta equipe.</div>';
+                        } else {
+                            mbEq.forEach(m => {
+                                const star = parseInt(eq.responsavel_membro_id || 0) === parseInt(m.id) ? '⭐ ' : '';
+                                const extra = [m.comunidade_bairro, m.telefone].filter(Boolean).join(' · ');
+                                html += '<div class="membro-linha">'
+                                     +    '<div>' + star + '<strong>' + escapeHtml(m.nome) + '</strong>'
+                                     +    (m.apelido ? ' (' + escapeHtml(m.apelido) + ')' : '')
+                                     +    (extra ? ' <span style="color:#666;font-size:11.5px;">· ' + escapeHtml(extra) + '</span>' : '')
+                                     +    '</div>'
+                                     +    '<div><span class="badge badge-votos">' + parseInt(m.expectativa_votos || 0) + ' votos</span></div>'
+                                     +  '</div>';
+                            });
+                        }
+                        html += '</div></div>';
+                    });
+
+                    // Membros sem equipe
+                    const semEq = membros.filter(m => !m.equipe_id || parseInt(m.equipe_id) === 0);
+                    if (semEq.length) {
+                        html += '<div class="card-equipe" style="border-color:#ddd;border-left-color:#6c757d;">'
+                             +    '<div class="cab" style="background:#f5f5f5;">'
+                             +      '<strong style="color:#495057;">Sem equipe definida</strong>'
+                             +      '<span class="badge badge-zero">' + semEq.length + ' membro(s)</span>'
+                             +    '</div>'
+                             +    '<div class="corpo">';
+                        semEq.forEach(m => {
+                            const extra = [m.comunidade_bairro, m.telefone].filter(Boolean).join(' · ');
+                            html += '<div class="membro-linha">'
+                                 +    '<div><strong>' + escapeHtml(m.nome) + '</strong>'
+                                 +    (m.apelido ? ' (' + escapeHtml(m.apelido) + ')' : '')
+                                 +    (extra ? ' <span style="color:#666;font-size:11.5px;">· ' + escapeHtml(extra) + '</span>' : '')
+                                 +    '</div>'
+                                 +    '<div><span class="badge badge-votos">' + parseInt(m.expectativa_votos || 0) + ' votos</span></div>'
+                                 +  '</div>';
+                        });
+                        html += '</div></div>';
+                    }
+
+                    jQuery('#ve-conteudo').html(html);
+                })
+                .catch(() => jQuery('#ve-conteudo').html('<div style="padding:20px;color:#dc3545;">Erro ao carregar equipes e membros.</div>'));
+        });
+
+        jQuery('#ve-fechar, #ve-fechar-2').on('click', () => $modalVerEq.removeClass('aberto'));
+        $modalVerEq.on('click', function (e) { if (e.target === this) $modalVerEq.removeClass('aberto'); });
 
         /* ================== MODAL DISTRIBUIR ================== */
         const $modalSec = jQuery('#modal-sec');

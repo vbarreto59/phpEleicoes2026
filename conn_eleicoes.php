@@ -14,6 +14,16 @@
 //  A escolha é feita em tempo de execução, sem warnings.
 // ============================================================
 date_default_timezone_set('America/Sao_Paulo');
+
+// ============================================================
+// Exibir erros
+ini_set('display_errors', '1');
+ini_set('display_startup_errors', '1');
+error_reporting(E_ALL);
+// ============================================================
+
+
+
 // ============================================================
 //  CONFIGURAÇÕES POR AMBIENTE
 // ============================================================
